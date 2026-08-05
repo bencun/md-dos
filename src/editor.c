@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define SHIFT_MASK 0x03
+#define GRAPHICS_ROWS_FOR_PAGE 40
 
 static unsigned line_start_before(const AppState *app, unsigned pos)
 {
@@ -461,6 +462,80 @@ static void move_down(AppState *app, int selecting)
     app->screen_dirty = app->selection_active ? 1 : app->screen_dirty;
 }
 
+static unsigned page_step(const AppState *app)
+{
+    unsigned rows;
+
+    rows = app->graphics_mode ? GRAPHICS_ROWS_FOR_PAGE : SCREEN_ROWS;
+    rows -= EDIT_TOP_ROW;
+    rows = (rows * 4) / 5;
+    if (rows < 1) {
+        rows = 1;
+    }
+
+    return rows;
+}
+
+static void move_page_up(AppState *app, int selecting)
+{
+    unsigned col = line_col(app, app->cursor_pos);
+    unsigned count = page_step(app);
+    unsigned prev;
+
+    update_selection_after_move(app, selecting);
+
+    while (count > 0) {
+        prev = previous_line_start(app, app->view_top);
+        if (prev == app->view_top) {
+            break;
+        }
+        app->view_top = prev;
+        --count;
+    }
+
+    count = page_step(app);
+    while (count > 0) {
+        prev = previous_line_start(app, app->cursor_pos);
+        if (prev == line_start_before(app, app->cursor_pos)) {
+            break;
+        }
+        app->cursor_pos = move_to_col(app, prev, col);
+        --count;
+    }
+
+    app->screen_dirty = 1;
+}
+
+static void move_page_down(AppState *app, int selecting)
+{
+    unsigned col = line_col(app, app->cursor_pos);
+    unsigned count = page_step(app);
+    unsigned next;
+
+    update_selection_after_move(app, selecting);
+
+    while (count > 0) {
+        next = next_line_start(app, app->view_top);
+        if (next == app->view_top || next >= app->text_len) {
+            break;
+        }
+        app->view_top = next;
+        --count;
+    }
+
+    count = page_step(app);
+    while (count > 0) {
+        next = next_line_start(app, app->cursor_pos);
+        if (next == app->cursor_pos || next >= app->text_len) {
+            break;
+        }
+        app->cursor_pos = move_to_col(app, next, col);
+        --count;
+    }
+
+    app->screen_dirty = 1;
+}
+
 static void handle_extended_key(AppState *app, int key)
 {
     int selecting = shift_is_down();
@@ -494,6 +569,12 @@ static void handle_extended_key(AppState *app, int key)
         if (app->selection_active) {
             app->screen_dirty = 1;
         }
+        break;
+    case 73:
+        move_page_up(app, selecting);
+        break;
+    case 81:
+        move_page_down(app, selecting);
         break;
     case 83:
         delete_char(app);

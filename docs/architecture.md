@@ -49,6 +49,8 @@ Current key bindings:
 | Ctrl+S | Save `TEST.MD` |
 | Ctrl+M | Hidden experimental toggle for retained graphics mode |
 | Shift+Arrow | Select text |
+| Page Up | Scroll up by about 80% of the editor viewport |
+| Page Down | Scroll down by about 80% of the editor viewport |
 | Esc | Exit |
 
 ## Platform Baseline
@@ -389,12 +391,13 @@ That API is intentionally cell-oriented for the first editor. A graphics preview
 6. Markdown syntax styling in 80x25 text mode.
 7. 80x43/80x50 VGA text support.
 8. Custom VGA text font loading.
-9. Search and basic command prompt.
-10. Bounded undo.
-11. Text-mode split view or preview mode.
-12. Optional revisit of the parked VGA graphics experiment.
-13. Font renderer profiling and optimization.
-14. Real hardware performance pass.
+9. Save and Load dialogs.
+10. Search and basic command prompt.
+11. Bounded Undo/Redo.
+12. Text-mode split view or preview mode.
+13. Optional revisit of the parked VGA graphics experiment.
+14. Font renderer profiling and optimization.
+15. Real hardware performance pass.
 
 ## First Prototype
 
@@ -407,6 +410,7 @@ Implemented scope:
 - Auto-load `TEST.MD` from the DOS `C:` drive when present.
 - Support basic insertion, deletion, Enter, Backspace, and Tab.
 - Support arrow keys, Home, End, and Delete.
+- Support Page Up and Page Down partial-page scrolling.
 - Support Shift+Arrow text selection.
 - Save with Ctrl+S.
 - Load with Ctrl+L.
@@ -428,8 +432,9 @@ Still out of scope:
 - Multiple open files.
 - Files larger than the initial memory budget.
 - Crash recovery.
-- Page Up/Page Down and Ctrl+Home/Ctrl+End.
-- Undo.
+- Ctrl+Home/Ctrl+End.
+- Save and Load dialogs.
+- Undo/Redo.
 - Real gap buffer and line index.
 
 Acceptance criteria:
