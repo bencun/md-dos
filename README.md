@@ -33,10 +33,15 @@ A very rough development workflow is in place:
 This workflow was setup so that agents can write and build the code and a human then tests it manually.
 
 
+## Known issues
+There's no line wrap or line scrolling... Yet.
+
 ## Other/future features
 
-### Markdown rendering
+### [future improvement] Actual Markdown rendering
 
-No real markdown rendering. There is only syntax highlighting which can be disabled via Ctrl+M.
+No actual markdown rendering. There is only syntax highlighting which can be disabled via Ctrl+M.
 
-Everything is running in text mode. There is an experimental graphical mode view but it's abandoned and incomplete, I might revisit this in the future once I prove this can work properly on the actual DOS hardware and try to add in proper VGA rendering with bitmap fonts or something.
+Everything is running in text mode.
+
+There is an experimental graphical mode view but it's abandoned and incomplete, I might revisit this in the future once I prove this can work properly on the actual DOS hardware and try to add in proper VGA rendering with bitmap fonts or something.
