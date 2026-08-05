@@ -12,7 +12,7 @@ if not exist C:\SRC\MDDOS\MAIN.C goto no_source
 
 cd \SRC\MDDOS
 
-wcl -q -bt=dos -ml -2 -fe=C:\BUILD\MDDOS.EXE MAIN.C
+wcl -q -bt=dos -ml -2 -fe=C:\BUILD\MDDOS.EXE MAIN.C EDITOR.C SCREEN.C FILEIO.C
 if errorlevel 1 goto build_failed
 
 echo.

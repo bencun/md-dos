@@ -12,6 +12,7 @@ if [ ! -d "$src_dir" ]; then
     exit 1
 fi
 
+rm -rf "$dest_dir"
 mkdir -p "$dest_dir" "$build_dir"
 cp -R "$src_dir/." "$dest_dir/"
 

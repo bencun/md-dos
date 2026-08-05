@@ -1,18 +1,33 @@
-#include <stdio.h>
+#include "app.h"
+#include "editor.h"
+#include "screen.h"
 
-int main(int argc, char **argv)
+#include <conio.h>
+
+static AppState app;
+
+int main(void)
 {
-    int i;
+    int viewport_changed;
 
-    printf("MD-DOS Markdown Editor\n");
-    printf("Hello from 16-bit DOS C.\n");
+    screen_set_mode_80x25();
+    editor_init(&app);
+    screen_redraw(&app);
 
-    if (argc > 1) {
-        printf("\nArguments:\n");
-        for (i = 1; i < argc; ++i) {
-            printf("  %d: %s\n", i, argv[i]);
+    while (app.running) {
+        editor_handle_key(&app, getch());
+        if (!app.running) {
+            break;
+        }
+
+        viewport_changed = screen_ensure_cursor_visible(&app);
+        if (app.screen_dirty || viewport_changed) {
+            screen_redraw(&app);
+        } else {
+            screen_place_cursor(&app);
         }
     }
 
+    screen_set_mode_80x25();
     return 0;
 }
