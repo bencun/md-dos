@@ -1,1 +1,12 @@
 .DS_Store
+
+dosbox-x/dosbox-x.app/
+
+mount/c/*
+!mount/c/
+!mount/c/ow/
+mount/c/ow/*
+!mount/c/ow/.gitignore
+!mount/c/ow/readme.md
+!mount/c/build.bat
+!mount/c/run.bat
