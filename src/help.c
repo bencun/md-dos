@@ -14,6 +14,8 @@ static const char help_items[][HELP_ITEM_CAP] = {
     "F3                         Toggle H3 on current/selected",
     "F4                         Toggle list on current/selected",
     "F5                         Open read-only VGA Preview",
+    "Preview F5                 Cycle Retro/Light/Dark theme",
+    "Preview Esc                Return to the text editor",
     "Ctrl+B                     Toggle bold markers",
     "Ctrl+I                     Toggle italic markers",
     "Ctrl+L                     Open file; prompts if dirty",

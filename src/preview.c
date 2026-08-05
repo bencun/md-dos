@@ -19,6 +19,11 @@
 #define COLOR_LIGHT_RED 12
 #define COLOR_WHITE 15
 
+typedef struct PreviewTheme {
+    const char *name;
+    unsigned char palette[16 * 3];
+} PreviewTheme;
+
 typedef struct PreviewHistoryEntry {
     unsigned long page_number;
     PreviewCheckpoint checkpoint;
@@ -30,7 +35,41 @@ static const char *face_tags[PREVIEW_FONT_COUNT] = {
     "H3B18", "H3X18", "H2B22", "H2X22", "H1B28", "H1X28"
 };
 
+static const PreviewTheme preview_themes[] = {
+    {
+        "Retro",
+        {
+             0,  0,  0,   0,  0, 42,   0, 42,  0,   0, 42, 42,
+            42,  0,  0,  42,  0, 42,  42, 21,  0,  42, 42, 42,
+            21, 21, 21,  21, 21, 63,  21, 63, 21,  21, 63, 63,
+            63, 21, 21,  63, 21, 63,  63, 63, 21,  63, 63, 63
+        }
+    },
+    {
+        "Light",
+        {
+             0,  0,  0,  58, 58, 56,  18, 24, 20,  18, 23, 24,
+            32, 12, 12,  25, 16, 25,  30, 25, 18,   9, 10, 11,
+            48, 48, 46,  28, 31, 35,   8, 23, 18,  10, 20, 30,
+            38, 12, 12,  27, 18, 28,  30, 24, 11,   2,  3,  4
+        }
+    },
+    {
+        "Dark",
+        {
+             0,  0,  0,   4,  5,  7,  22, 29, 25,  23, 28, 30,
+            34, 17, 17,  30, 23, 31,  34, 31, 24,  51, 51, 49,
+            12, 13, 15,  26, 30, 36,  39, 52, 45,  40, 48, 58,
+            56, 30, 30,  48, 40, 50,  55, 51, 39,  63, 63, 61
+        }
+    }
+};
+
+#define PREVIEW_THEME_COUNT \
+    (sizeof(preview_themes) / sizeof(preview_themes[0]))
+
 static char preview_font_path[PREVIEW_PATH_CAP] = "MDFONT.DAT";
+static unsigned preview_theme_index = 0;
 
 static void copy_message(char *output, unsigned cap, const char *message)
 {
@@ -114,6 +153,7 @@ static const char *display_filename(const char *path)
 }
 
 static void draw_chrome(const PreviewFaces *faces, const char *filename,
+                        const PreviewTheme *theme,
                         unsigned long page_number, int at_end, int warning)
 {
     char page_label[24];
@@ -126,6 +166,8 @@ static void draw_chrome(const PreviewFaces *faces, const char *filename,
               "MD-DOS PREVIEW");
     draw_text(faces->face[PREVIEW_FONT_CODE], 150, 14, COLOR_LIGHT_CYAN,
               name);
+    draw_text(faces->face[PREVIEW_FONT_CODE], 420, 14, COLOR_LIGHT_CYAN,
+              theme->name);
     if (at_end) {
         sprintf(page_label, "PAGE %lu END", page_number);
     } else {
@@ -141,18 +183,19 @@ static void draw_chrome(const PreviewFaces *faces, const char *filename,
     } else {
         draw_text(faces->face[PREVIEW_FONT_BODY_REGULAR], 24, 461,
                   COLOR_LIGHT_GRAY,
-                  "PgUp/PgDn or Left/Right pages   Home first   F5/Esc returns");
+                  "PgUp/PgDn pages   Home first   F5 theme   Esc returns");
     }
 }
 
 static void render_page(const PreviewFaces *faces, const PreviewPage *page,
-                        const char *filename, unsigned long page_number)
+                        const char *filename, const PreviewTheme *theme,
+                        unsigned long page_number)
 {
     unsigned i;
     const PreviewCommand *command;
 
     vga12_clear(COLOR_BLUE);
-    draw_chrome(faces, filename, page_number, page->at_end,
+    draw_chrome(faces, filename, theme, page_number, page->at_end,
                 page->truncated);
     for (i = 0; i < page->command_count; ++i) {
         command = &page->commands[i];
@@ -327,12 +370,18 @@ int preview_run(Document *document, const char *filename,
                                      page, &following)) {
                 page->truncated = 1;
             }
-            render_page(&faces, page, filename, page_number);
+            vga12_set_palette(preview_themes[preview_theme_index].palette);
+            render_page(&faces, page, filename,
+                        &preview_themes[preview_theme_index], page_number);
             redraw = 0;
         }
         read_key(&ascii, &scan);
-        if (ascii == 27 || (ascii == 0 && scan == 63)) {
+        if (ascii == 27) {
             running = 0;
+        } else if (ascii == 0 && scan == 63) {
+            preview_theme_index =
+                (preview_theme_index + 1) % PREVIEW_THEME_COUNT;
+            redraw = 1;
         } else if (ascii == 0 &&
                    (scan == 73 || scan == 75)) {
             if (page_number > 1) {

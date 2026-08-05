@@ -11,6 +11,10 @@
 #define VGA_SEQUENCE_DATA 0x3C5
 #define VGA_GRAPHICS_INDEX 0x3CE
 #define VGA_GRAPHICS_DATA 0x3CF
+#define VGA_ATTRIBUTE_INDEX_DATA 0x3C0
+#define VGA_INPUT_STATUS_1 0x3DA
+#define VGA_DAC_WRITE_INDEX 0x3C8
+#define VGA_DAC_DATA 0x3C9
 #define VGA_MAX_GLYPH_BYTES 33
 
 static volatile unsigned char far *vga_memory =
@@ -85,6 +89,24 @@ void vga12_leave(void)
     regs.h.ah = 0x00;
     regs.h.al = 0x03;
     int86(0x10, &regs, &regs);
+}
+
+void vga12_set_palette(const unsigned char *rgb)
+{
+    unsigned i;
+
+    for (i = 0; i < 16; ++i) {
+        (void)inp(VGA_INPUT_STATUS_1);
+        outp(VGA_ATTRIBUTE_INDEX_DATA, i);
+        outp(VGA_ATTRIBUTE_INDEX_DATA, i);
+    }
+    (void)inp(VGA_INPUT_STATUS_1);
+    outp(VGA_ATTRIBUTE_INDEX_DATA, 0x20);
+
+    outp(VGA_DAC_WRITE_INDEX, 0);
+    for (i = 0; i < 16U * 3U; ++i) {
+        outp(VGA_DAC_DATA, rgb[i] & 0x3f);
+    }
 }
 
 void vga12_clear(unsigned char color)

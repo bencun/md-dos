@@ -14,6 +14,8 @@ samples for testing the editor on DOS hardware.
 - Press F1, F2, and F3 to toggle heading prefixes.
 - Press F4 to toggle a list marker.
 - Press F5 to read this document in the VGA Markdown Preview.
+- In Preview, press F5 repeatedly to cycle Retro, Light, and Dark themes;
+  press Esc to return to the editor.
 - Press Ctrl+B or Ctrl+I with and without a selection.
 - Use Ctrl+L to open a file and Ctrl+S to save.
 - Press Ctrl+M to compare highlighted and plain-text rendering.

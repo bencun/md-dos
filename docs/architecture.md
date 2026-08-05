@@ -51,7 +51,7 @@ Implemented now:
   FreeType rasterizer, a validated 11-face CP437 bitmap pack, a defensive DOS
   loader, direct planar mode-12h primitives, streamed Markdown layout,
   proportional word wrapping, syntax elision, styled blocks, and bounded page
-  checkpoints.
+  checkpoints. Preview F5 rotates persistent Retro, Light, and Dark VGA themes.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - Frame-based keyboard input: after each action and redraw, pending BIOS keyboard events are discarded so typematic repeats or keys entered during a slow operation are not replayed as a backlog.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
@@ -65,7 +65,7 @@ Current key bindings:
 | F2 | Toggle H2 on current/selected line(s) |
 | F3 | Toggle H3 on current/selected line(s) |
 | F4 | Toggle list marker on current/selected line(s) |
-| F5 | Open the read-only VGA Markdown Preview; F5 or Esc returns |
+| F5 | Open the read-only VGA Markdown Preview; inside Preview, cycle themes |
 | Ctrl+B | Toggle bold markers around selection or insert bold markers at cursor |
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
 | Ctrl+L | Open the file browser, with Save/Load/Cancel when dirty |
@@ -234,8 +234,9 @@ mode 03h editor -> preview_run(document) -> mode 12h read-only loop
 
 This design avoids a persistent graphics flag and graphics-mode branches
 throughout the editor. Left/Right and PgUp/PgDn change Preview pages, Home
-returns to page one, and F5 or Esc exits. Preview owns its reading position;
-entering and leaving it does not alter the editor cursor or viewport.
+returns to page one, F5 rotates the Preview theme, and Esc exits. Preview owns
+its reading position; entering and leaving it does not alter the editor cursor
+or viewport.
 
 ### VGA Backend
 
@@ -253,6 +254,25 @@ entering and leaving it does not alter the editor cursor or viewport.
   profile.
 - VESA modes may become an optional later backend, but are not a requirement.
 - All normal/error exits from Preview converge on a text-mode restoration path.
+
+### Preview Themes
+
+Preview keeps semantic drawing indices stable and changes their VGA DAC RGB
+values, so switching themes recolors the page without changing layout. Before
+loading a palette, the backend maps the 16 attribute-controller palette
+registers to DAC entries 0-15; this avoids BIOS-dependent EGA palette mappings:
+
+- `Retro` exactly reproduces the original standard 16-color VGA palette.
+- `Light` uses a warm near-white surface, near-black text, gray chrome and code
+  panels, and restrained slate, green, and ochre accents.
+- `Dark` uses a near-black blue-gray surface, off-white text, dark gray panels,
+  and muted cool and warm accents.
+
+Light and Dark remain deliberately close to monochrome while preserving enough
+semantic distinction for links, code, headings, lists, and error messages.
+All three retain high foreground/background contrast. The selected Preview
+theme persists between Preview sessions for the lifetime of the application;
+it is independent of the Ctrl+T text-editor theme.
 
 ### Font Assets
 
