@@ -2,6 +2,7 @@
 
 #include "fileio.h"
 #include "help.h"
+#include "screen.h"
 
 #include <conio.h>
 #include <dos.h>
@@ -640,8 +641,18 @@ static void move_up(AppState *app, int selecting)
     DocPos old_line_next = app->cursor_line_next;
     DocPos col = app->cursor_pos - app->cursor_line_start;
     DocPos prev = previous_line_start(app, app->cursor_line_start);
+    DocPos new_pos;
 
     update_selection_after_move(app, selecting);
+    if (app->wrapping_enabled && !app->graphics_mode) {
+        col = screen_visual_cursor_column(app);
+        if (screen_move_visual_row(app, -1, col, &new_pos)) {
+            app->cursor_pos = new_pos;
+            find_cursor_line(app);
+        }
+        mark_selection_motion_dirty(app, old_line_start, old_line_next);
+        return;
+    }
     if (prev != app->cursor_line_start) {
         app->cursor_pos = move_to_col(app, prev, col);
         set_cursor_line(app, prev, old_line_start);
@@ -655,8 +666,18 @@ static void move_down(AppState *app, int selecting)
     DocPos old_line_next = app->cursor_line_next;
     DocPos col = app->cursor_pos - app->cursor_line_start;
     DocPos next = app->cursor_line_next;
+    DocPos new_pos;
 
     update_selection_after_move(app, selecting);
+    if (app->wrapping_enabled && !app->graphics_mode) {
+        col = screen_visual_cursor_column(app);
+        if (screen_move_visual_row(app, 1, col, &new_pos)) {
+            app->cursor_pos = new_pos;
+            find_cursor_line(app);
+        }
+        mark_selection_motion_dirty(app, old_line_start, old_line_next);
+        return;
+    }
     if (next != app->cursor_pos && next < doc_length(app)) {
         app->cursor_pos = move_to_col(app, next, col);
         set_cursor_line(app, next, next_line_start(app, next));
@@ -683,8 +704,24 @@ static void move_page_up(AppState *app, int selecting)
     DocPos col = app->cursor_pos - app->cursor_line_start;
     unsigned count = page_step(app);
     DocPos prev;
+    DocPos new_pos;
+    unsigned moved = 0;
 
     update_selection_after_move(app, selecting);
+
+    if (app->wrapping_enabled && !app->graphics_mode) {
+        col = screen_visual_cursor_column(app);
+        while (count > 0 &&
+               screen_move_visual_row(app, -1, col, &new_pos)) {
+            app->cursor_pos = new_pos;
+            find_cursor_line(app);
+            --count;
+            ++moved;
+        }
+        screen_shift_view_rows(app, -1, moved);
+        app->screen_dirty = 1;
+        return;
+    }
 
     while (count > 0) {
         prev = previous_line_start(app, app->view_top);
@@ -714,8 +751,24 @@ static void move_page_down(AppState *app, int selecting)
     DocPos col = app->cursor_pos - app->cursor_line_start;
     unsigned count = page_step(app);
     DocPos next;
+    DocPos new_pos;
+    unsigned moved = 0;
 
     update_selection_after_move(app, selecting);
+
+    if (app->wrapping_enabled && !app->graphics_mode) {
+        col = screen_visual_cursor_column(app);
+        while (count > 0 &&
+               screen_move_visual_row(app, 1, col, &new_pos)) {
+            app->cursor_pos = new_pos;
+            find_cursor_line(app);
+            --count;
+            ++moved;
+        }
+        screen_shift_view_rows(app, 1, moved);
+        app->screen_dirty = 1;
+        return;
+    }
 
     while (count > 0) {
         next = next_line_start(app, app->view_top);
@@ -827,6 +880,9 @@ void editor_init(AppState *app)
     find_cursor_line(app);
     app->sel_anchor = app->cursor_pos;
     app->view_top = 0;
+    app->view_segment = 0;
+    app->line_scroll = 0;
+    app->scroll_line_start = 0;
     app->dirty_start = 0;
     app->dirty_end = 0;
     app->running = 1;
@@ -836,6 +892,7 @@ void editor_init(AppState *app)
     app->status_dirty = 0;
     app->selection_active = 0;
     app->highlighting_enabled = 1;
+    app->wrapping_enabled = 0;
     app->dark_theme = 0;
     app->graphics_mode = 0;
 }
@@ -852,6 +909,17 @@ static void toggle_theme(AppState *app)
 {
     app->dark_theme = !app->dark_theme;
     strcpy(app->message, app->dark_theme ? "Dark theme" : "Light theme");
+    app->screen_dirty = 1;
+}
+
+static void toggle_wrapping(AppState *app)
+{
+    app->wrapping_enabled = !app->wrapping_enabled;
+    app->view_segment = app->view_top;
+    app->line_scroll = 0;
+    app->scroll_line_start = app->cursor_line_start;
+    strcpy(app->message, app->wrapping_enabled ?
+           "Word wrap on" : "Word wrap off");
     app->screen_dirty = 1;
 }
 
@@ -913,6 +981,10 @@ void editor_handle_input(AppState *app, int ascii, int scan)
     }
     if (ascii == 20 && scan == 0x14) {
         toggle_theme(app);
+        return;
+    }
+    if (ascii == 23 && scan == 0x11) {
+        toggle_wrapping(app);
         return;
     }
     if (ascii == 8 && scan == 0x23) {

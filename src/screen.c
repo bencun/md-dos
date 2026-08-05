@@ -5,6 +5,7 @@
 #include <conio.h>
 #include <dos.h>
 #include <stdio.h>
+#include <string.h>
 
 #define GRAPHICS_COLS 80
 #define GRAPHICS_ROWS 40
@@ -14,6 +15,8 @@
 #define VGA_PLANE_BYTES 38400
 #define GSTYLE_BOLD 1
 #define GSTYLE_ITALIC 2
+#define LINE_SCROLL_RIGHT 0x10
+#define LINE_SCROLL_LEFT 0x11
 
 typedef struct LineRenderInfo {
     unsigned len;
@@ -27,10 +30,33 @@ typedef struct LineRenderInfo {
 typedef struct ScreenLineCache {
     DocPos start;
     DocPos next;
+    DocPos line_start;
+    DocPos text_start;
+    DocPos text_end;
     MarkdownState state;
+    unsigned char continuation_style;
+    unsigned char continuation_inline;
+    unsigned char continuation_reset;
+    unsigned char first_segment;
+    unsigned char last_segment;
     int row;
     int height;
 } ScreenLineCache;
+
+typedef struct TextSegment {
+    DocPos line_start;
+    DocPos start;
+    DocPos end;
+    DocPos next;
+    int first;
+    int last;
+} TextSegment;
+
+typedef struct MarkdownSegmentContext {
+    unsigned char style;
+    unsigned char apply_inline;
+    unsigned char reset_at_end;
+} MarkdownSegmentContext;
 
 typedef struct ScreenTheme {
     unsigned char edit;
@@ -70,10 +96,12 @@ static int view_cache_count = 0;
 static int view_cache_valid = 0;
 static int view_cache_graphics = 0;
 static int view_cache_highlighting = 0;
+static int view_cache_wrapping = 0;
 static DocPos view_cache_top = 0;
 static DocPos view_cache_doc_len = 0;
 static unsigned long view_cache_revision = 0;
 static DocPos visibility_ring[GRAPHICS_ROWS];
+static DocPos visibility_line_ring[GRAPHICS_ROWS];
 static unsigned short text_row_cells[SCREEN_COLS];
 
 static const ScreenTheme *theme_for_app(const AppState *app)
@@ -99,7 +127,8 @@ static int adjust_cache_for_simple_edit(const AppState *app)
     int edit_line;
     int i;
 
-    if (!view_cache_valid || view_cache_graphics || app->graphics_mode ||
+    if (!view_cache_valid || view_cache_graphics || view_cache_wrapping ||
+        app->graphics_mode ||
         view_cache_top != app->view_top || !app->line_dirty ||
         app->screen_dirty || app->doc.revision != view_cache_revision + 1) {
         return 0;
@@ -557,6 +586,186 @@ static unsigned read_line_prefix(const AppState *app,
     return len;
 }
 
+static int text_wrap_active(const AppState *app)
+{
+    return app->wrapping_enabled && !app->graphics_mode;
+}
+
+static DocPos line_content_end(const AppState *app,
+                               DocPos line_start,
+                               DocPos line_next)
+{
+    char ch;
+
+    if (line_next > line_start &&
+        doc_get_byte((Document *)&app->doc, line_next - 1, &ch) &&
+        ch == '\n') {
+        return line_next - 1;
+    }
+    return line_next;
+}
+
+static void layout_text_segment(const AppState *app,
+                                DocPos line_start,
+                                DocPos segment_start,
+                                int word_wrap,
+                                TextSegment *segment)
+{
+    char bytes[SCREEN_COLS + 1];
+    unsigned got;
+    unsigned i;
+    unsigned take;
+    unsigned last_space = SCREEN_COLS + 1;
+    DocPos length = doc_len(&app->doc);
+
+    segment->line_start = line_start;
+    segment->start = segment_start;
+    segment->end = segment_start;
+    segment->next = segment_start;
+    segment->first = segment_start == line_start;
+    segment->last = 1;
+
+    got = doc_read((Document *)&app->doc, segment_start,
+                   bytes, SCREEN_COLS + 1);
+    for (i = 0; i < got; ++i) {
+        if (bytes[i] == '\n') {
+            if (i <= SCREEN_COLS) {
+                segment->end = segment_start + i;
+                segment->next = segment->end + 1;
+                return;
+            }
+            break;
+        }
+    }
+
+    if (got <= SCREEN_COLS && segment_start + got >= length) {
+        segment->end = segment_start + got;
+        segment->next = segment->end;
+        return;
+    }
+
+    take = SCREEN_COLS;
+    if (word_wrap) {
+        for (i = 0; i < SCREEN_COLS; ++i) {
+            if (bytes[i] == ' ' || bytes[i] == '\t') {
+                last_space = i;
+            }
+        }
+        if (last_space < SCREEN_COLS) {
+            take = last_space + 1;
+        }
+    }
+
+    segment->end = segment_start + take;
+    segment->next = segment->end;
+    segment->last = 0;
+}
+
+static void markdown_context_reset(MarkdownSegmentContext *context)
+{
+    context->style = MD_STYLE_TEXT;
+    context->apply_inline = 1;
+    context->reset_at_end = 0;
+}
+
+static void markdown_context_from_info(const MarkdownLineInfo *info,
+                                       MarkdownSegmentContext *context)
+{
+    markdown_context_reset(context);
+    if (info->heading_level == 1) {
+        context->style = MD_STYLE_HEADING1;
+        context->reset_at_end = 1;
+    } else if (info->heading_level == 2) {
+        context->style = MD_STYLE_HEADING2;
+        context->reset_at_end = 1;
+    } else if (info->heading_level > 0) {
+        context->style = MD_STYLE_HEADING3;
+        context->reset_at_end = 1;
+    } else if (info->flags & MD_LINE_RULE) {
+        context->style = MD_STYLE_RULE;
+        context->apply_inline = 0;
+        context->reset_at_end = 1;
+    } else if (info->flags & MD_LINE_CODE) {
+        context->style = MD_STYLE_CODE;
+        context->apply_inline = 0;
+        context->reset_at_end = 1;
+    } else if (info->flags & MD_LINE_LIST) {
+        context->style = MD_STYLE_LIST_TEXT;
+    } else if (info->flags & MD_LINE_QUOTE) {
+        context->style = MD_STYLE_QUOTE_TEXT;
+    } else if (info->flags & MD_LINE_REFERENCE) {
+        context->apply_inline = 0;
+        context->reset_at_end = 1;
+    }
+}
+
+static void finish_markdown_segment(const TextSegment *segment,
+                                    MarkdownState *state,
+                                    const MarkdownSegmentContext *context)
+{
+    if (segment->last && context->reset_at_end) {
+        state->inline_code_ticks = 0;
+        state->in_bold = 0;
+        state->in_italic = 0;
+    }
+}
+
+static void highlight_text_segment(const AppState *app,
+                                   const TextSegment *segment,
+                                   const char *text,
+                                   unsigned len,
+                                   unsigned char *styles,
+                                   MarkdownState *state,
+                                   MarkdownSegmentContext *context)
+{
+    MarkdownLineInfo info;
+    unsigned i;
+
+    if (!app->highlighting_enabled) {
+        for (i = 0; i < len; ++i) {
+            styles[i] = MD_STYLE_TEXT;
+        }
+        return;
+    }
+
+    if (segment->first) {
+        markdown_highlight_line(text, len, styles, state, &info);
+        markdown_context_from_info(&info, context);
+    } else {
+        markdown_highlight_continuation(text, len, styles, state,
+                                        context->style,
+                                        context->apply_inline);
+    }
+    finish_markdown_segment(segment, state, context);
+}
+
+static void advance_markdown_logical_line(const AppState *app,
+                                          DocPos line_start,
+                                          MarkdownState *state)
+{
+    char text[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
+    MarkdownSegmentContext context;
+    TextSegment segment;
+    DocPos pos = line_start;
+    unsigned len;
+
+    markdown_context_reset(&context);
+    for (;;) {
+        layout_text_segment(app, line_start, pos, 0, &segment);
+        len = (unsigned)(segment.end - segment.start);
+        if (len > 0) {
+            doc_read((Document *)&app->doc, segment.start, text, len);
+        }
+        highlight_text_segment(app, &segment, text, len, styles,
+                               state, &context);
+        if (segment.last || segment.next <= pos) {
+            break;
+        }
+        pos = segment.next;
+    }
+}
+
 static int graphics_line_height_at(const AppState *app, DocPos pos)
 {
     char line[SCREEN_COLS];
@@ -611,11 +820,8 @@ static void compute_markdown_state_at(const AppState *app,
                                       DocPos target_pos,
                                       MarkdownState *state)
 {
-    char line[SCREEN_COLS];
-    unsigned char styles[SCREEN_COLS];
     DocPos pos;
     DocPos next;
-    unsigned len;
 
     markdown_state_reset(state);
     if (!app->highlighting_enabled) {
@@ -629,12 +835,249 @@ static void compute_markdown_state_at(const AppState *app,
     }
 
     while (pos < target_pos && pos < doc_len(&app->doc)) {
-        next = read_line(app, pos, line, &len);
-        markdown_highlight_line(line, len, styles, state, 0);
+        next = next_line_start(app, pos);
+        advance_markdown_logical_line(app, pos, state);
         if (next <= pos) {
             break;
         }
         pos = next;
+    }
+}
+
+static void prepare_markdown_segment(const AppState *app,
+                                     DocPos line_start,
+                                     DocPos segment_start,
+                                     MarkdownState *state,
+                                     MarkdownSegmentContext *context)
+{
+    char text[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
+    TextSegment segment;
+    DocPos pos = line_start;
+    unsigned len;
+
+    compute_markdown_state_at(app, line_start, state);
+    markdown_context_reset(context);
+    while (pos < segment_start) {
+        layout_text_segment(app, line_start, pos, 1, &segment);
+        if (segment.next > segment_start) {
+            break;
+        }
+        len = (unsigned)(segment.end - segment.start);
+        if (len > 0) {
+            doc_read((Document *)&app->doc, segment.start, text, len);
+        }
+        highlight_text_segment(app, &segment, text, len, styles,
+                               state, context);
+        if (segment.last || segment.next <= pos) {
+            break;
+        }
+        pos = segment.next;
+    }
+}
+
+static int segment_contains_position(const TextSegment *segment, DocPos pos)
+{
+    if (pos >= segment->start && pos < segment->end) {
+        return 1;
+    }
+    return segment->last && pos == segment->end;
+}
+
+static int locate_wrapped_segment(const AppState *app,
+                                  DocPos line_start,
+                                  DocPos pos,
+                                  TextSegment *found)
+{
+    TextSegment segment;
+    DocPos scan = line_start;
+    int i;
+
+    if (view_cache_valid && view_cache_wrapping &&
+        view_cache_revision == app->doc.revision) {
+        for (i = 0; i < view_cache_count; ++i) {
+            segment.line_start = view_cache[i].line_start;
+            segment.start = view_cache[i].text_start;
+            segment.end = view_cache[i].text_end;
+            segment.next = view_cache[i].next;
+            segment.first = view_cache[i].first_segment;
+            segment.last = view_cache[i].last_segment;
+            if (segment.line_start == line_start &&
+                segment_contains_position(&segment, pos)) {
+                *found = segment;
+                return 1;
+            }
+        }
+    }
+
+    for (;;) {
+        layout_text_segment(app, line_start, scan, 1, &segment);
+        if (segment_contains_position(&segment, pos)) {
+            *found = segment;
+            return 1;
+        }
+        if (segment.last || segment.next <= scan || segment.next > pos) {
+            break;
+        }
+        scan = segment.next;
+    }
+    *found = segment;
+    return 0;
+}
+
+static DocPos position_on_segment(const TextSegment *segment,
+                                  DocPos wanted_column)
+{
+    DocPos len = segment->end - segment->start;
+    DocPos max_column;
+
+    if (segment->last) {
+        max_column = len;
+    } else if (len > 0) {
+        max_column = len - 1;
+    } else {
+        max_column = 0;
+    }
+    if (wanted_column > max_column) {
+        wanted_column = max_column;
+    }
+    return segment->start + wanted_column;
+}
+
+DocPos screen_visual_cursor_column(const AppState *app)
+{
+    TextSegment segment;
+
+    if (!text_wrap_active(app) ||
+        !locate_wrapped_segment(app, app->cursor_line_start,
+                                app->cursor_pos, &segment)) {
+        return app->cursor_pos - app->cursor_line_start;
+    }
+    return app->cursor_pos - segment.start;
+}
+
+int screen_move_visual_row(AppState *app, int direction,
+                           DocPos wanted_column, DocPos *new_pos)
+{
+    TextSegment current;
+    TextSegment target;
+    TextSegment scan_segment;
+    DocPos previous_line;
+    DocPos scan;
+
+    if (!text_wrap_active(app) || direction == 0 ||
+        !locate_wrapped_segment(app, app->cursor_line_start,
+                                app->cursor_pos, &current)) {
+        return 0;
+    }
+
+    if (direction < 0) {
+        if (!current.first) {
+            if (current.start == 0 ||
+                !locate_wrapped_segment(app, app->cursor_line_start,
+                                        current.start - 1, &target)) {
+                return 0;
+            }
+        } else {
+            previous_line = doc_prev_line(&app->doc,
+                                          app->cursor_line_start);
+            if (previous_line == app->cursor_line_start) {
+                return 0;
+            }
+            scan = previous_line;
+            for (;;) {
+                layout_text_segment(app, previous_line, scan, 1,
+                                    &scan_segment);
+                target = scan_segment;
+                if (scan_segment.last || scan_segment.next <= scan) {
+                    break;
+                }
+                scan = scan_segment.next;
+            }
+        }
+    } else {
+        if (!current.last) {
+            if (!locate_wrapped_segment(app, app->cursor_line_start,
+                                        current.next, &target)) {
+                return 0;
+            }
+        } else {
+            if (current.next == current.end ||
+                current.next > doc_len(&app->doc)) {
+                return 0;
+            }
+            layout_text_segment(app, current.next, current.next, 1, &target);
+        }
+    }
+
+    *new_pos = position_on_segment(&target, wanted_column);
+    return 1;
+}
+
+void screen_shift_view_rows(AppState *app, int direction, unsigned rows)
+{
+    TextSegment current;
+    TextSegment target;
+    TextSegment scan_segment;
+    DocPos previous_line;
+    DocPos scan;
+
+    if (!text_wrap_active(app) || direction == 0) {
+        return;
+    }
+
+    while (rows > 0) {
+        if (!locate_wrapped_segment(app, app->view_top,
+                                    app->view_segment, &current)) {
+            app->view_segment = app->view_top;
+            if (!locate_wrapped_segment(app, app->view_top,
+                                        app->view_segment, &current)) {
+                break;
+            }
+        }
+
+        if (direction < 0) {
+            if (!current.first) {
+                if (current.start == 0 ||
+                    !locate_wrapped_segment(app, app->view_top,
+                                            current.start - 1, &target)) {
+                    break;
+                }
+            } else {
+                previous_line = doc_prev_line(&app->doc, app->view_top);
+                if (previous_line == app->view_top) {
+                    break;
+                }
+                scan = previous_line;
+                for (;;) {
+                    layout_text_segment(app, previous_line, scan, 1,
+                                        &scan_segment);
+                    target = scan_segment;
+                    if (scan_segment.last || scan_segment.next <= scan) {
+                        break;
+                    }
+                    scan = scan_segment.next;
+                }
+            }
+        } else {
+            if (!current.last) {
+                if (!locate_wrapped_segment(app, app->view_top,
+                                            current.next, &target)) {
+                    break;
+                }
+            } else {
+                if (current.next == current.end ||
+                    current.next > doc_len(&app->doc)) {
+                    break;
+                }
+                layout_text_segment(app, current.next, current.next,
+                                    1, &target);
+            }
+        }
+
+        app->view_top = target.line_start;
+        app->view_segment = target.start;
+        --rows;
     }
 }
 
@@ -645,9 +1088,49 @@ static int cursor_row_from_view(const AppState *app)
     int status_row = status_row_for_app(app);
     int i;
 
+    if (text_wrap_active(app)) {
+        TextSegment segment;
+        DocPos line_start = app->view_top;
+        DocPos scan = app->view_segment;
+
+        if (view_cache_valid && view_cache_wrapping &&
+            view_cache_top == app->view_top &&
+            view_cache_revision == app->doc.revision) {
+            for (i = 0; i < view_cache_count; ++i) {
+                segment.line_start = view_cache[i].line_start;
+                segment.start = view_cache[i].text_start;
+                segment.end = view_cache[i].text_end;
+                segment.last = view_cache[i].last_segment;
+                if (segment.line_start == app->cursor_line_start &&
+                    segment_contains_position(&segment, app->cursor_pos)) {
+                    return view_cache[i].row;
+                }
+            }
+        }
+
+        while (row < status_row) {
+            layout_text_segment(app, line_start, scan, 1, &segment);
+            if (line_start == app->cursor_line_start &&
+                segment_contains_position(&segment, app->cursor_pos)) {
+                return row;
+            }
+            if ((segment.last && segment.next == segment.end) ||
+                segment.next <= scan) {
+                break;
+            }
+            scan = segment.next;
+            if (segment.last) {
+                line_start = scan;
+            }
+            ++row;
+        }
+        return row;
+    }
+
     if (view_cache_valid && view_cache_top == app->view_top &&
         view_cache_revision == app->doc.revision &&
-        view_cache_graphics == app->graphics_mode) {
+        view_cache_graphics == app->graphics_mode &&
+        !view_cache_wrapping) {
         for (i = 0; i < view_cache_count; ++i) {
             if (view_cache[i].start == app->cursor_line_start) {
                 return view_cache[i].row;
@@ -714,14 +1197,74 @@ static void draw_status(const AppState *app)
     int attr = theme_for_app(app)->chrome;
 
     sprintf(status,
-            " %-10.10s%c | ^L Load ^S Save | ^M Highlight:%-3s | ^T %-5s | %.13s",
+            " %-10.10s%c | ^L Load ^S Save | ^M Hi:%-3s ^W Wrap:%-3s | ^T %-5s | %.11s",
             display_filename(app->filename),
             app->dirty ? '*' : ' ',
             app->highlighting_enabled ? "On" : "Off",
+            app->wrapping_enabled ? "On" : "Off",
             app->dark_theme ? "Dark" : "Light",
             app->message);
     fill_row(status_row, attr);
     draw_padded(status_row, 1, status, SCREEN_COLS, attr);
+}
+
+static void highlight_logical_line_window(const AppState *app,
+                                          DocPos line_start,
+                                          DocPos line_end,
+                                          DocPos window_start,
+                                          unsigned window_len,
+                                          unsigned char *window_styles,
+                                          MarkdownState *state)
+{
+    char text[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
+    MarkdownSegmentContext context;
+    TextSegment segment;
+    DocPos pos = line_start;
+    DocPos chunk_end;
+    DocPos copy_start;
+    DocPos copy_end;
+    unsigned len;
+    unsigned i;
+
+    for (i = 0; i < window_len; ++i) {
+        window_styles[i] = MD_STYLE_TEXT;
+    }
+    markdown_context_reset(&context);
+
+    for (;;) {
+        chunk_end = pos + SCREEN_COLS;
+        if (chunk_end >= line_end) {
+            chunk_end = line_end;
+        }
+        segment.line_start = line_start;
+        segment.start = pos;
+        segment.end = chunk_end;
+        segment.next = chunk_end;
+        segment.first = pos == line_start;
+        segment.last = chunk_end >= line_end;
+        len = (unsigned)(chunk_end - pos);
+        if (len > 0) {
+            doc_read((Document *)&app->doc, pos, text, len);
+        }
+        highlight_text_segment(app, &segment, text, len, styles,
+                               state, &context);
+
+        copy_start = pos > window_start ? pos : window_start;
+        copy_end = chunk_end < window_start + window_len ?
+                   chunk_end : window_start + window_len;
+        if (copy_start < copy_end) {
+            for (i = 0; i < (unsigned)(copy_end - copy_start); ++i) {
+                window_styles[(unsigned)(copy_start - window_start) + i] =
+                    styles[(unsigned)(copy_start - pos) + i];
+            }
+        }
+
+        if (segment.last || chunk_end <= pos) {
+            break;
+        }
+        pos = chunk_end;
+    }
 }
 
 static DocPos draw_text_line(const AppState *app,
@@ -733,19 +1276,48 @@ static DocPos draw_text_line(const AppState *app,
     char line[SCREEN_COLS];
     unsigned char styles[SCREEN_COLS];
     DocPos line_start = pos;
+    DocPos line_end;
+    DocPos visible_start;
+    DocPos offset = 0;
+    DocPos content_len;
     unsigned len = 0;
+    unsigned capacity;
     unsigned col;
     int attr;
+    int left_indicator;
+    int right_indicator;
     DocPos sel_start = 0;
     DocPos sel_end = 0;
     int has_selection = 0;
     const ScreenTheme *theme = theme_for_app(app);
 
-    len = read_line_prefix(app, pos, line);
-
-    if (app->highlighting_enabled) {
-        markdown_highlight_line(line, len, styles, state, 0);
+    line_end = line_content_end(app, line_start, next_pos);
+    content_len = line_end - line_start;
+    if (!app->wrapping_enabled &&
+        line_start == app->cursor_line_start &&
+        app->scroll_line_start == line_start) {
+        offset = app->line_scroll;
+        if (offset > content_len) {
+            offset = content_len;
+        }
     }
+    left_indicator = offset > 0;
+    capacity = SCREEN_COLS - (left_indicator ? 1U : 0U);
+    right_indicator = content_len - offset > capacity;
+    if (right_indicator) {
+        --capacity;
+    }
+    visible_start = line_start + offset;
+    len = (unsigned)(content_len - offset);
+    if (len > capacity) {
+        len = capacity;
+    }
+    if (len > 0) {
+        doc_read((Document *)&app->doc, visible_start, line, len);
+    }
+
+    highlight_logical_line_window(app, line_start, line_end,
+                                  visible_start, len, styles, state);
 
     if (app->selection_active && app->sel_anchor != app->cursor_pos) {
         if (app->sel_anchor < app->cursor_pos) {
@@ -764,12 +1336,20 @@ static DocPos draw_text_line(const AppState *app,
     }
 
     for (col = 0; col < len; ++col) {
-        attr = has_selection && line_start + col >= sel_start &&
-               line_start + col < sel_end ? theme->selection :
+        attr = has_selection && visible_start + col >= sel_start &&
+               visible_start + col < sel_end ? theme->selection :
                (app->highlighting_enabled ?
                 markdown_attr(app, styles[col]) : theme->edit);
-        text_row_cells[col] =
+        text_row_cells[col + (left_indicator ? 1U : 0U)] =
             (unsigned short)((unsigned char)line[col] | (attr << 8));
+    }
+    if (left_indicator) {
+        text_row_cells[0] =
+            (unsigned short)(LINE_SCROLL_LEFT | ((unsigned)theme->markup << 8));
+    }
+    if (right_indicator) {
+        text_row_cells[SCREEN_COLS - 1] =
+            (unsigned short)(LINE_SCROLL_RIGHT | ((unsigned)theme->markup << 8));
     }
     blit_text_row(row, text_row_cells);
 
@@ -906,6 +1486,141 @@ static DocPos draw_graphics_text_line(const AppState *app,
     return next_pos;
 }
 
+static void draw_wrapped_text_segment(const AppState *app,
+                                      const TextSegment *segment,
+                                      int row,
+                                      MarkdownState *state,
+                                      MarkdownSegmentContext *context)
+{
+    char text[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
+    DocPos sel_start = 0;
+    DocPos sel_end = 0;
+    unsigned len = (unsigned)(segment->end - segment->start);
+    unsigned col;
+    int attr;
+    int has_selection = 0;
+    const ScreenTheme *theme = theme_for_app(app);
+
+    if (len > 0) {
+        doc_read((Document *)&app->doc, segment->start, text, len);
+    }
+    highlight_text_segment(app, segment, text, len, styles,
+                           state, context);
+
+    if (app->selection_active && app->sel_anchor != app->cursor_pos) {
+        if (app->sel_anchor < app->cursor_pos) {
+            sel_start = app->sel_anchor;
+            sel_end = app->cursor_pos;
+        } else {
+            sel_start = app->cursor_pos;
+            sel_end = app->sel_anchor;
+        }
+        has_selection = 1;
+    }
+
+    for (col = 0; col < SCREEN_COLS; ++col) {
+        text_row_cells[col] =
+            (unsigned short)(' ' | ((unsigned)theme->edit << 8));
+    }
+    for (col = 0; col < len; ++col) {
+        attr = has_selection && segment->start + col >= sel_start &&
+               segment->start + col < sel_end ? theme->selection :
+               (app->highlighting_enabled ?
+                markdown_attr(app, styles[col]) : theme->edit);
+        text_row_cells[col] =
+            (unsigned short)((unsigned char)text[col] | (attr << 8));
+    }
+    blit_text_row(row, text_row_cells);
+}
+
+static void draw_wrapped_editor(const AppState *app)
+{
+    DocPos pos = app->view_segment;
+    DocPos line_start = app->view_top;
+    MarkdownState state;
+    MarkdownSegmentContext context;
+    TextSegment segment;
+    int row = EDIT_TOP_ROW;
+    int status_row = status_row_for_app(app);
+    int cache_index;
+    int old_cache_count = view_cache_count;
+    int state_found = 0;
+    int stop_after_row = 0;
+
+    markdown_state_reset(&state);
+    markdown_context_reset(&context);
+    if (view_cache_valid &&
+        view_cache_revision == app->doc.revision &&
+        !view_cache_graphics && view_cache_wrapping &&
+        view_cache_highlighting == app->highlighting_enabled) {
+        for (cache_index = 0; cache_index < old_cache_count; ++cache_index) {
+            if (view_cache[cache_index].start == app->view_segment &&
+                view_cache[cache_index].line_start == app->view_top) {
+                state = view_cache[cache_index].state;
+                context.style = view_cache[cache_index].continuation_style;
+                context.apply_inline =
+                    view_cache[cache_index].continuation_inline;
+                context.reset_at_end =
+                    view_cache[cache_index].continuation_reset;
+                state_found = 1;
+                break;
+            }
+        }
+    }
+    if (!state_found) {
+        prepare_markdown_segment(app, line_start, pos, &state, &context);
+    }
+
+    view_cache_valid = 0;
+    cache_index = 0;
+    while (row < status_row && cache_index < GRAPHICS_ROWS) {
+        layout_text_segment(app, line_start, pos, 1, &segment);
+        view_cache[cache_index].start = segment.start;
+        view_cache[cache_index].next = segment.next;
+        view_cache[cache_index].line_start = line_start;
+        view_cache[cache_index].text_start = segment.start;
+        view_cache[cache_index].text_end = segment.end;
+        view_cache[cache_index].state = state;
+        view_cache[cache_index].continuation_style = context.style;
+        view_cache[cache_index].continuation_inline = context.apply_inline;
+        view_cache[cache_index].continuation_reset = context.reset_at_end;
+        view_cache[cache_index].first_segment =
+            (unsigned char)segment.first;
+        view_cache[cache_index].last_segment =
+            (unsigned char)segment.last;
+        view_cache[cache_index].row = row;
+        view_cache[cache_index].height = 1;
+
+        draw_wrapped_text_segment(app, &segment, row, &state, &context);
+        ++cache_index;
+        ++row;
+
+        stop_after_row = segment.last && segment.next == segment.end;
+        if (stop_after_row || segment.next <= pos) {
+            break;
+        }
+        pos = segment.next;
+        if (segment.last) {
+            line_start = pos;
+            markdown_context_reset(&context);
+        }
+    }
+    while (row < status_row) {
+        fill_row(row, theme_for_app(app)->edit);
+        ++row;
+    }
+
+    view_cache_count = cache_index;
+    view_cache_top = app->view_top;
+    view_cache_doc_len = doc_len(&app->doc);
+    view_cache_revision = app->doc.revision;
+    view_cache_graphics = 0;
+    view_cache_highlighting = app->highlighting_enabled;
+    view_cache_wrapping = 1;
+    view_cache_valid = 1;
+}
+
 static void draw_editor(const AppState *app)
 {
     DocPos pos = app->view_top;
@@ -917,10 +1632,16 @@ static void draw_editor(const AppState *app)
     int state_found = 0;
     int status_row = status_row_for_app(app);
 
+    if (text_wrap_active(app)) {
+        draw_wrapped_editor(app);
+        return;
+    }
+
     markdown_state_reset(&state);
     if (app->highlighting_enabled && view_cache_valid &&
         view_cache_revision == app->doc.revision &&
         view_cache_graphics == app->graphics_mode &&
+        !view_cache_wrapping &&
         view_cache_highlighting == app->highlighting_enabled) {
         for (cache_index = 0; cache_index < view_cache_count; ++cache_index) {
             if (view_cache[cache_index].start == app->view_top) {
@@ -939,6 +1660,8 @@ static void draw_editor(const AppState *app)
     row = EDIT_TOP_ROW;
     while (row < status_row && cache_index < GRAPHICS_ROWS) {
         view_cache[cache_index].start = pos;
+        view_cache[cache_index].line_start = pos;
+        view_cache[cache_index].text_start = pos;
         view_cache[cache_index].state = state;
         view_cache[cache_index].row = row;
         if (graphics_active) {
@@ -953,6 +1676,12 @@ static void draw_editor(const AppState *app)
             height = 1;
         }
         view_cache[cache_index].next = pos;
+        view_cache[cache_index].text_end = pos;
+        view_cache[cache_index].first_segment = 1;
+        view_cache[cache_index].last_segment = 1;
+        view_cache[cache_index].continuation_style = MD_STYLE_TEXT;
+        view_cache[cache_index].continuation_inline = 1;
+        view_cache[cache_index].continuation_reset = 0;
         view_cache[cache_index].height = height;
         ++cache_index;
     }
@@ -962,6 +1691,7 @@ static void draw_editor(const AppState *app)
     view_cache_revision = app->doc.revision;
     view_cache_graphics = app->graphics_mode;
     view_cache_highlighting = app->highlighting_enabled;
+    view_cache_wrapping = 0;
     view_cache_valid = 1;
 }
 
@@ -969,15 +1699,10 @@ static void advance_state_over_line(const AppState *app,
                                     DocPos pos,
                                     MarkdownState *state)
 {
-    char line[SCREEN_COLS];
-    unsigned char styles[SCREEN_COLS];
-    unsigned len;
-
     if (!app->highlighting_enabled) {
         return;
     }
-    read_line(app, pos, line, &len);
-    markdown_highlight_line(line, len, styles, state, 0);
+    advance_markdown_logical_line(app, pos, state);
 }
 
 static void draw_graphics_line_covering_row(const AppState *app, int row)
@@ -1050,6 +1775,7 @@ static void draw_text_dirty_range(const AppState *app)
     }
     if (!view_cache_valid || view_cache_top != app->view_top ||
         view_cache_revision != app->doc.revision || view_cache_graphics ||
+        view_cache_wrapping ||
         view_cache_highlighting != app->highlighting_enabled) {
         draw_editor(app);
         return;
@@ -1188,6 +1914,172 @@ void screen_set_mode_80x25(void)
     last_cursor_col = -1;
 }
 
+static void add_dirty_line(AppState *app, DocPos start, DocPos next)
+{
+    if (!app->line_dirty) {
+        app->dirty_start = start;
+        app->dirty_end = next;
+    } else {
+        if (start < app->dirty_start) {
+            app->dirty_start = start;
+        }
+        if (next > app->dirty_end) {
+            app->dirty_end = next;
+        }
+    }
+    app->line_dirty = 1;
+}
+
+static void ensure_line_scroll_cursor(AppState *app)
+{
+    DocPos old_line = app->scroll_line_start;
+    DocPos line_end;
+    DocPos line_len;
+    DocPos cursor_col;
+    DocPos limit;
+    int left;
+    int right;
+    int changed = 0;
+    int pass;
+
+    if (app->wrapping_enabled || app->graphics_mode) {
+        app->line_scroll = 0;
+        app->scroll_line_start = app->cursor_line_start;
+        return;
+    }
+
+    if (app->scroll_line_start != app->cursor_line_start) {
+        if (app->line_scroll > 0 && old_line < doc_len(&app->doc)) {
+            add_dirty_line(app, old_line, next_line_start(app, old_line));
+        }
+        app->line_scroll = 0;
+        app->scroll_line_start = app->cursor_line_start;
+        changed = 1;
+    }
+
+    line_end = line_content_end(app, app->cursor_line_start,
+                                app->cursor_line_next);
+    line_len = line_end - app->cursor_line_start;
+    cursor_col = app->cursor_pos - app->cursor_line_start;
+    if (app->line_scroll > line_len) {
+        app->line_scroll = line_len;
+        changed = 1;
+    }
+    if (cursor_col < app->line_scroll) {
+        app->line_scroll = cursor_col;
+        changed = 1;
+    }
+
+    for (pass = 0; pass < 2; ++pass) {
+        left = app->line_scroll > 0;
+        right = line_len - app->line_scroll >
+                (DocPos)(SCREEN_COLS - (left ? 1 : 0));
+        if (right) {
+            limit = SCREEN_COLS - (left ? 3U : 2U);
+        } else {
+            limit = SCREEN_COLS - (left ? 2U : 1U);
+        }
+        if (cursor_col - app->line_scroll > limit) {
+            app->line_scroll = cursor_col - limit;
+            changed = 1;
+        }
+    }
+
+    if (changed) {
+        add_dirty_line(app, app->cursor_line_start,
+                       app->cursor_line_next);
+    }
+}
+
+static int ensure_wrapped_cursor_visible(AppState *app)
+{
+    TextSegment cursor_segment;
+    TextSegment top_segment;
+    TextSegment segment;
+    DocPos old_top = app->view_top;
+    DocPos old_segment = app->view_segment;
+    DocPos line_start;
+    DocPos scan;
+    unsigned rows = (unsigned)(STATUS_ROW - EDIT_TOP_ROW);
+    unsigned index = 0;
+    int i;
+
+    if (!locate_wrapped_segment(app, app->cursor_line_start,
+                                app->cursor_pos, &cursor_segment)) {
+        app->view_top = app->cursor_line_start;
+        app->view_segment = app->cursor_line_start;
+        return 1;
+    }
+
+    if (view_cache_valid && view_cache_wrapping &&
+        view_cache_revision == app->doc.revision &&
+        view_cache_count > 0 &&
+        view_cache[0].line_start == app->view_top &&
+        view_cache[0].start == app->view_segment) {
+        for (i = 0; i < view_cache_count; ++i) {
+            top_segment.line_start = view_cache[i].line_start;
+            top_segment.start = view_cache[i].text_start;
+            top_segment.end = view_cache[i].text_end;
+            top_segment.last = view_cache[i].last_segment;
+            if (top_segment.line_start == app->cursor_line_start &&
+                segment_contains_position(&top_segment,
+                                          app->cursor_pos)) {
+                return 0;
+            }
+        }
+    }
+
+    if (app->view_top > doc_len(&app->doc) ||
+        !locate_wrapped_segment(app, app->view_top,
+                                app->view_segment, &top_segment)) {
+        app->view_top = cursor_segment.line_start;
+        app->view_segment = cursor_segment.start;
+        return app->view_top != old_top ||
+               app->view_segment != old_segment;
+    }
+    app->view_segment = top_segment.start;
+
+    if (app->cursor_line_start < app->view_top ||
+        (app->cursor_line_start == app->view_top &&
+         cursor_segment.start < app->view_segment)) {
+        app->view_top = cursor_segment.line_start;
+        app->view_segment = cursor_segment.start;
+        return 1;
+    }
+
+    line_start = app->view_top;
+    scan = app->view_segment;
+    for (;;) {
+        layout_text_segment(app, line_start, scan, 1, &segment);
+        visibility_ring[index % rows] = segment.start;
+        visibility_line_ring[index % rows] = line_start;
+        if (line_start == app->cursor_line_start &&
+            segment_contains_position(&segment, app->cursor_pos)) {
+            if (index >= rows) {
+                app->view_segment =
+                    visibility_ring[(index - rows + 1) % rows];
+                app->view_top =
+                    visibility_line_ring[(index - rows + 1) % rows];
+            }
+            break;
+        }
+        if ((segment.last && segment.next == segment.end) ||
+            segment.next <= scan) {
+            app->view_top = cursor_segment.line_start;
+            app->view_segment = cursor_segment.start;
+            break;
+        }
+        scan = segment.next;
+        if (segment.last) {
+            line_start = scan;
+        }
+        ++index;
+    }
+
+    return app->view_top != old_top ||
+           app->view_segment != old_segment;
+}
+
 int screen_ensure_cursor_visible(AppState *app)
 {
     DocPos pos;
@@ -1199,6 +2091,12 @@ int screen_ensure_cursor_visible(AppState *app)
     int cursor_index;
     int status_row = status_row_for_app(app);
     DocPos old_view_top = app->view_top;
+
+    ensure_line_scroll_cursor(app);
+    if (text_wrap_active(app)) {
+        return ensure_wrapped_cursor_visible(app);
+    }
+    app->view_segment = app->view_top;
 
     if (app->cursor_line_start < app->view_top) {
         app->view_top = app->cursor_line_start;
@@ -1212,7 +2110,7 @@ int screen_ensure_cursor_visible(AppState *app)
     if (view_cache_valid &&
         view_cache_revision == app->doc.revision &&
         view_cache_graphics == app->graphics_mode &&
-        !app->graphics_mode) {
+        !app->graphics_mode && !view_cache_wrapping) {
         top_index = find_cached_line(app->view_top);
         cursor_index = find_cached_line(app->cursor_line_start);
         rows = (unsigned)(status_row - EDIT_TOP_ROW);
@@ -1229,7 +2127,8 @@ int screen_ensure_cursor_visible(AppState *app)
 
     if (view_cache_valid && view_cache_top == app->view_top &&
         view_cache_revision == app->doc.revision &&
-        view_cache_graphics == app->graphics_mode) {
+        view_cache_graphics == app->graphics_mode &&
+        !view_cache_wrapping) {
         for (i = 0; i < view_cache_count; ++i) {
             if (view_cache[i].start == app->cursor_line_start) {
                 return 0;
@@ -1273,10 +2172,22 @@ void screen_place_cursor(const AppState *app)
 {
     int row = cursor_row_from_view(app);
     int col = (int)(app->cursor_pos - app->cursor_line_start) + 1;
+    TextSegment cursor_segment;
     char cursor_ch = ' ';
     char ch;
     int old_row;
     int status_row = status_row_for_app(app);
+
+    if (!graphics_active && text_wrap_active(app) &&
+        locate_wrapped_segment(app, app->cursor_line_start,
+                               app->cursor_pos, &cursor_segment)) {
+        col = (int)(app->cursor_pos - cursor_segment.start) + 1;
+    } else if (!graphics_active && !app->wrapping_enabled &&
+               app->scroll_line_start == app->cursor_line_start) {
+        col = (int)(app->cursor_pos - app->cursor_line_start -
+                    app->line_scroll) +
+              (app->line_scroll > 0 ? 2 : 1);
+    }
 
     if (row < EDIT_TOP_ROW) {
         row = EDIT_TOP_ROW;
@@ -1345,7 +2256,9 @@ void screen_redraw_cursor_line(AppState *app)
     row = cursor_row_from_view(app);
     status_row = status_row_for_app(app);
 
-    if (row >= EDIT_TOP_ROW && row < status_row) {
+    if (text_wrap_active(app)) {
+        draw_editor(app);
+    } else if (row >= EDIT_TOP_ROW && row < status_row) {
         draw_editor_line_at_row(app, row);
     } else {
         draw_editor(app);
@@ -1363,7 +2276,9 @@ void screen_redraw_dirty_range(AppState *app)
     screen_ensure_cursor_visible(app);
 
     if (app->dirty_start <= app->dirty_end) {
-        if (graphics_active) {
+        if (text_wrap_active(app)) {
+            draw_editor(app);
+        } else if (graphics_active) {
             draw_graphics_dirty_range(app);
         } else {
             draw_text_dirty_range(app);

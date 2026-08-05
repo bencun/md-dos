@@ -18,6 +18,7 @@ static const char help_items[][HELP_ITEM_CAP] = {
     "Ctrl+L                     Open file; prompts if dirty",
     "Ctrl+S                     Save using the file dialog",
     "Ctrl+M                     Toggle Markdown highlighting",
+    "Ctrl+W                     Toggle whole-word wrapping",
     "Ctrl+T                     Switch light/dark theme",
     "Ctrl+H                     Show this help dialog",
     "Arrow keys                 Move the cursor",

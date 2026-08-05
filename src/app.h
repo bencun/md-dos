@@ -20,6 +20,9 @@ typedef struct AppState {
     DocPos cursor_line_next;
     DocPos sel_anchor;
     DocPos view_top;
+    DocPos view_segment;
+    DocPos line_scroll;
+    DocPos scroll_line_start;
     DocPos dirty_start;
     DocPos dirty_end;
     int running;
@@ -29,6 +32,7 @@ typedef struct AppState {
     int status_dirty;
     int selection_active;
     int highlighting_enabled;
+    int wrapping_enabled;
     int dark_theme;
     int graphics_mode;
 } AppState;

@@ -697,3 +697,19 @@ void markdown_highlight_line(const char *line, unsigned len,
     }
     apply_inline_styles(line, len, leaf_start, styles, state);
 }
+
+void markdown_highlight_continuation(const char *text, unsigned len,
+                                     unsigned char *styles,
+                                     MarkdownState *state,
+                                     unsigned char base_style,
+                                     int apply_inline)
+{
+    unsigned i;
+
+    for (i = 0; i < len; ++i) {
+        styles[i] = base_style;
+    }
+    if (apply_inline) {
+        apply_inline_styles(text, len, 0, styles, state);
+    }
+}

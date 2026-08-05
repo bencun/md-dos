@@ -53,5 +53,10 @@ void markdown_highlight_line(const char *line, unsigned len,
                              unsigned char *styles,
                              MarkdownState *state,
                              MarkdownLineInfo *info);
+void markdown_highlight_continuation(const char *text, unsigned len,
+                                     unsigned char *styles,
+                                     MarkdownState *state,
+                                     unsigned char base_style,
+                                     int apply_inline);
 
 #endif

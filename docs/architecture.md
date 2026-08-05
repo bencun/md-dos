@@ -34,6 +34,12 @@ Implemented now:
   and reference links, backslash escapes, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
 - Markdown syntax markers are dimmed rather than hidden in text mode.
+- Soft whole-word wrapping is available but disabled by default. It changes only the visual
+  layout and never inserts newline bytes. A word longer than 80 cells is split
+  at the screen edge so every byte remains reachable.
+- Ctrl+W toggles wrapping. With wrapping disabled, only the active logical line
+  scrolls horizontally. Left/right edge markers show hidden content, and the
+  temporary offset resets as soon as the cursor leaves that line.
 - Ctrl+M disables or enables Markdown highlighting. When disabled, text rendering
   bypasses Markdown parsing and state reconstruction entirely.
 - Ctrl+T switches between the original light theme and a dark text-surface theme.
@@ -60,6 +66,7 @@ Current key bindings:
 | Ctrl+L | Open the file browser, with Save/Load/Cancel when dirty |
 | Ctrl+S | Open the save dialog |
 | Ctrl+M | Toggle Markdown syntax highlighting |
+| Ctrl+W | Toggle whole-word wrapping; disabled mode scrolls the active line |
 | Ctrl+T | Switch between light and dark themes |
 | Ctrl+H | Show the keyboard help dialog |
 | Shift+Arrow | Select text |
@@ -137,13 +144,27 @@ from the most recently located page, so nearby cursor movement does not restart
 at the document head. Page cache entries retain dirty pages and use an LRU
 replacement policy.
 
-The text renderer keeps a compact cache for the visible viewport: byte bounds,
-screen row, line height, and incoming block/inline Markdown state for each displayed
-line. Cursor line bounds are retained in `AppState`. As a result, horizontal
-cursor movement and Shift+Arrow selection do not rescan line boundaries, and a
-selection change redraws only the affected cached rows. Sequential scrolling
-reuses Markdown state from the previous viewport. Fallback state discovery scans
-at most one preceding 4 KB document-page window by line.
+The text renderer keeps a compact cache for the visible viewport. In wrapping
+mode each entry represents one visual segment and records its logical-line and
+byte bounds, screen row, and incoming block/inline Markdown state. In unwrapped
+mode an entry represents one logical line. Cursor line bounds are retained in
+`AppState`, while the top-of-view anchor also records the first visible wrapped
+segment. Sequential scrolling reuses Markdown state from the previous viewport.
+Fallback state discovery scans at most one preceding 4 KB document-page window
+by logical line and then advances through bounded screen-width chunks.
+
+Wrapped layout reads at most 81 bytes to choose each segment: 80 display cells
+plus one byte of lookahead. It remembers the last space or tab in that window,
+so whole-word wrapping has effectively the same scan cost as a fixed-column
+break. Long individual words use a fixed-column split. Wrapped Up/Down and Page
+Up/Page Down navigation operate on visual rows; document positions and
+Home/End remain logical-line based.
+
+When wrapping is disabled, the active line owns a temporary horizontal byte
+offset. Other lines remain at column zero. Direct row blits draw CP437 left and
+right triangle markers in the edge cells only while content is hidden. Moving
+to another logical line resets the offset and redraws the old line at column
+zero.
 
 Simple one-byte edits update visible line offsets in place. Structural edits
 such as newline changes or multi-line formatting invalidate and rebuild the
@@ -521,6 +542,8 @@ Implemented scope:
 - Save with Ctrl+S.
 - Load with Ctrl+L, guarded by Save/Load/Cancel when changes are unsaved.
 - Toggle syntax highlighting with Ctrl+M and bypass parser work while it is off.
+- Toggle whole-word wrapping with Ctrl+W; use temporary active-line horizontal
+  scrolling and edge indicators while wrapping is off.
 - Switch between light and dark text themes with Ctrl+T.
 - Show the complete keyboard help dialog with Ctrl+H.
 - Exit with Esc, guarded by Save/Exit/Cancel when changes are unsaved.

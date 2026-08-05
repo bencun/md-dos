@@ -18,6 +18,9 @@ static void set_loaded_state(AppState *app, const char *filename)
     app->cursor_line_next = doc_next_line(&app->doc, 0);
     app->sel_anchor = 0;
     app->view_top = 0;
+    app->view_segment = 0;
+    app->line_scroll = 0;
+    app->scroll_line_start = 0;
     app->dirty_start = 0;
     app->dirty_end = 0;
     app->dirty = 0;
