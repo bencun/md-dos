@@ -23,12 +23,23 @@
 #define GLYPH_H 12
 #define VGA_BYTES_PER_ROW 80
 #define VGA_PLANE_BYTES 38400
+#define GSTYLE_BOLD 1
+#define GSTYLE_ITALIC 2
 
 typedef struct MarkdownState {
     int in_code;
     int in_bold;
     int in_italic;
 } MarkdownState;
+
+typedef struct LineRenderInfo {
+    unsigned len;
+    unsigned content_start;
+    int heading_level;
+    int list_line;
+    int quote_line;
+    int rule_line;
+} LineRenderInfo;
 
 static int graphics_active = 0;
 static int last_cursor_row = -1;
@@ -148,7 +159,7 @@ static int graphics_attr(int attr)
     case 0x1b:
         return 0x1d;
     case 0x1a:
-        return 0x72;
+        return 0x1a;
     case 0x19:
         return 0x17;
     case 0x71:
@@ -158,18 +169,43 @@ static int graphics_attr(int attr)
     }
 }
 
-static void write_graphics_char_attr(int row, int col, char ch, int attr)
+static unsigned expand_glyph_bits(unsigned char bits)
+{
+    unsigned out = 0;
+    int bit;
+
+    for (bit = 0; bit < 8; ++bit) {
+        if (bits & (0x80 >> bit)) {
+            out |= (unsigned)(0xc000 >> (bit * 2));
+        }
+    }
+
+    return out;
+}
+
+static void write_graphics_styled_char_attr(int row,
+                                            int col,
+                                            char ch,
+                                            int attr,
+                                            int style,
+                                            int scale_x,
+                                            int scale_y)
 {
     unsigned char far *video = (unsigned char far *)MK_FP(0xA000, 0x0000);
     unsigned char glyph_bits;
     unsigned char out_bits;
+    unsigned glyph_mask;
+    unsigned out_word;
     unsigned char fg;
     unsigned char bg;
     unsigned offset;
     int x;
     int y;
     int plane;
-    int src_y;
+    int out_y;
+    int font_y;
+    int total_h;
+    int italic_shift;
 
     if (font8x8 == 0) {
         load_rom_font();
@@ -181,6 +217,21 @@ static void write_graphics_char_attr(int row, int col, char ch, int attr)
     if (row < 1 || row > GRAPHICS_ROWS || col < 1 || col > GRAPHICS_COLS) {
         return;
     }
+    if (scale_x < 1) {
+        scale_x = 1;
+    }
+    if (scale_y < 1) {
+        scale_y = 1;
+    }
+    if (scale_x > 2) {
+        scale_x = 2;
+    }
+    if (scale_y > 2) {
+        scale_y = 2;
+    }
+    if (col + scale_x - 1 > GRAPHICS_COLS) {
+        return;
+    }
 
     attr = graphics_attr(attr);
     fg = (unsigned char)(attr & 0x0f);
@@ -188,22 +239,52 @@ static void write_graphics_char_attr(int row, int col, char ch, int attr)
 
     x = (col - 1) * GLYPH_W;
     y = (row - 1) * GLYPH_H;
+    total_h = GLYPH_H * scale_y;
+    if (y + total_h > 480) {
+        total_h = 480 - y;
+    }
 
     for (plane = 0; plane < 4; ++plane) {
         set_write_plane(plane);
-        for (src_y = 0; src_y < GLYPH_H; ++src_y) {
-            glyph_bits = font8x8[((unsigned char)ch * 8) + ((src_y * 8) / GLYPH_H)];
-            out_bits = (bg & (1 << plane)) ? 0xff : 0x00;
-            if (fg & (1 << plane)) {
-                out_bits |= glyph_bits;
-            } else {
-                out_bits &= (unsigned char)~glyph_bits;
+        for (out_y = 0; out_y < total_h; ++out_y) {
+            font_y = (out_y * 8) / total_h;
+            glyph_bits = font8x8[((unsigned char)ch * 8) + font_y];
+            if (style & GSTYLE_ITALIC) {
+                italic_shift = (total_h - 1 - out_y) / 8;
+                glyph_bits = (unsigned char)(glyph_bits >> italic_shift);
             }
-            offset = (unsigned)((y + src_y) * VGA_BYTES_PER_ROW + (x / 8));
-            video[offset] = out_bits;
+            if (style & GSTYLE_BOLD) {
+                glyph_bits = (unsigned char)(glyph_bits | (glyph_bits >> 1));
+            }
+
+            offset = (unsigned)((y + out_y) * VGA_BYTES_PER_ROW + (x / 8));
+            if (scale_x == 1) {
+                out_bits = (bg & (1 << plane)) ? 0xff : 0x00;
+                if (fg & (1 << plane)) {
+                    out_bits |= glyph_bits;
+                } else {
+                    out_bits &= (unsigned char)~glyph_bits;
+                }
+                video[offset] = out_bits;
+            } else {
+                glyph_mask = expand_glyph_bits(glyph_bits);
+                out_word = (bg & (1 << plane)) ? 0xffff : 0x0000;
+                if (fg & (1 << plane)) {
+                    out_word |= glyph_mask;
+                } else {
+                    out_word &= (unsigned)~glyph_mask;
+                }
+                video[offset] = (unsigned char)(out_word >> 8);
+                video[offset + 1] = (unsigned char)(out_word & 0xff);
+            }
         }
     }
     restore_write_planes();
+}
+
+static void write_graphics_char_attr(int row, int col, char ch, int attr)
+{
+    write_graphics_styled_char_attr(row, col, ch, attr, 0, 1, 1);
 }
 
 static void write_cell_attr(int row, int col, char ch, int attr)
@@ -342,6 +423,95 @@ static int is_rule_line(const char *line, unsigned len)
     }
 
     return marks >= 3;
+}
+
+static void analyze_line(const char *line, unsigned len, LineRenderInfo *info)
+{
+    unsigned hashes = 0;
+
+    info->len = len;
+    info->content_start = 0;
+    info->heading_level = 0;
+    info->list_line = 0;
+    info->quote_line = 0;
+    info->rule_line = 0;
+
+    if (len == 0) {
+        return;
+    }
+
+    if (is_rule_line(line, len)) {
+        info->rule_line = 1;
+        return;
+    }
+
+    while (hashes < len && hashes < 6 && line[hashes] == '#') {
+        ++hashes;
+    }
+    if (hashes > 0 && hashes < len && line[hashes] == ' ') {
+        info->heading_level = (int)hashes;
+        info->content_start = hashes + 1;
+        return;
+    }
+
+    if (line_starts_with(line, len, "- ")) {
+        info->list_line = 1;
+        info->content_start = 2;
+        return;
+    }
+
+    if (line_starts_with(line, len, "> ")) {
+        info->quote_line = 1;
+        info->content_start = 2;
+    }
+}
+
+static int graphics_line_height_for_info(const LineRenderInfo *info)
+{
+    if (info->heading_level == 1 || info->heading_level == 2) {
+        return 2;
+    }
+
+    return 1;
+}
+
+static unsigned read_line(const AppState *app,
+                          unsigned pos,
+                          char *line,
+                          unsigned *len)
+{
+    unsigned out_len = 0;
+
+    while (pos < app->text_len &&
+           app->text_buf[pos] != '\n' &&
+           out_len < SCREEN_COLS) {
+        line[out_len] = app->text_buf[pos];
+        ++pos;
+        ++out_len;
+    }
+
+    *len = out_len;
+
+    while (pos < app->text_len && app->text_buf[pos] != '\n') {
+        ++pos;
+    }
+
+    if (pos < app->text_len && app->text_buf[pos] == '\n') {
+        ++pos;
+    }
+
+    return pos;
+}
+
+static int graphics_line_height_at(const AppState *app, unsigned pos)
+{
+    char line[SCREEN_COLS];
+    unsigned len;
+    LineRenderInfo info;
+
+    read_line(app, pos, line, &len);
+    analyze_line(line, len, &info);
+    return graphics_line_height_for_info(&info);
 }
 
 static void scan_inline_byte(MarkdownState *state, char ch, char next)
@@ -497,6 +667,20 @@ static int cursor_row_from_view(const AppState *app)
     int row = EDIT_TOP_ROW;
     int status_row = status_row_for_app(app);
 
+    if (app->graphics_mode) {
+        unsigned next_pos;
+
+        while (pos < app->cursor_pos && row < status_row) {
+            next_pos = next_line_start(app, pos);
+            if (app->cursor_pos < next_pos || next_pos == pos) {
+                break;
+            }
+            row += graphics_line_height_at(app, pos);
+            pos = next_pos;
+        }
+        return row;
+    }
+
     while (pos < app->cursor_pos && row < status_row) {
         if (app->text_buf[pos] == '\n') {
             ++row;
@@ -521,7 +705,7 @@ static void draw_status(const AppState *app)
     int status_row = status_row_for_app(app);
 
     sprintf(status,
-            " %.10s%c | Ctrl+L Load | Ctrl+S Save | Ctrl+M Mode | Esc Exit | %.10s ",
+            " %.10s%c | Ctrl+L Load | Ctrl+S Save | Esc Exit | %.16s ",
             app->filename, app->dirty ? '*' : ' ', app->message);
     fill_row(status_row, 0x70);
     draw_padded(status_row, 1, status, SCREEN_COLS, 0x70);
@@ -566,16 +750,206 @@ static unsigned draw_text_line(const AppState *app,
     return pos;
 }
 
+static unsigned draw_graphics_text_line(const AppState *app,
+                                        unsigned pos,
+                                        int row,
+                                        MarkdownState *state)
+{
+    char line[SCREEN_COLS];
+    LineRenderInfo info;
+    unsigned line_start = pos;
+    unsigned len;
+    unsigned i;
+    unsigned next_pos;
+    int height;
+    int draw_col;
+    int attr;
+    int style;
+    int scale_x;
+    int scale_y;
+
+    next_pos = read_line(app, pos, line, &len);
+    analyze_line(line, len, &info);
+    height = graphics_line_height_for_info(&info);
+
+    for (i = 0; i < (unsigned)height; ++i) {
+        if (row + (int)i < status_row_for_app(app)) {
+            fill_row(row + (int)i, ATTR_EDIT);
+        }
+    }
+
+    if (info.rule_line) {
+        for (draw_col = 1; draw_col <= GRAPHICS_COLS; ++draw_col) {
+            write_graphics_styled_char_attr(row,
+                                            draw_col,
+                                            '-',
+                                            ATTR_RULE,
+                                            GSTYLE_BOLD,
+                                            1,
+                                            1);
+        }
+        return next_pos;
+    }
+
+    draw_col = 1;
+    if (info.list_line) {
+        write_graphics_styled_char_attr(row,
+                                        draw_col,
+                                        7,
+                                        ATTR_LIST_MARKER,
+                                        GSTYLE_BOLD,
+                                        1,
+                                        1);
+        draw_col = 3;
+    } else if (info.quote_line) {
+        write_graphics_styled_char_attr(row,
+                                        draw_col,
+                                        '|',
+                                        ATTR_QUOTE_MARKER,
+                                        GSTYLE_BOLD,
+                                        1,
+                                        1);
+        draw_col = 3;
+    }
+
+    i = info.content_start;
+    while (i < len && draw_col <= GRAPHICS_COLS) {
+        if (line[i] == '`') {
+            state->in_code = !state->in_code;
+            ++i;
+            continue;
+        }
+
+        if (!state->in_code &&
+            i + 1 < len &&
+            line[i] == '*' &&
+            line[i + 1] == '*') {
+            state->in_bold = !state->in_bold;
+            i += 2;
+            continue;
+        }
+
+        if (!state->in_code && line[i] == '*') {
+            state->in_italic = !state->in_italic;
+            ++i;
+            continue;
+        }
+
+        attr = ATTR_EDIT;
+        style = 0;
+        scale_x = 1;
+        scale_y = 1;
+
+        if (info.heading_level == 1) {
+            attr = ATTR_HEADING1;
+            style |= GSTYLE_BOLD;
+            scale_x = 2;
+            scale_y = 2;
+        } else if (info.heading_level == 2) {
+            attr = ATTR_HEADING2;
+            style |= GSTYLE_BOLD;
+            scale_y = 2;
+        } else if (info.heading_level >= 3) {
+            attr = ATTR_HEADING3;
+            style |= GSTYLE_BOLD;
+        } else if (info.quote_line) {
+            attr = ATTR_QUOTE_TEXT;
+        }
+
+        if (state->in_code) {
+            attr = ATTR_CODE;
+        } else {
+            if (state->in_bold) {
+                style |= GSTYLE_BOLD;
+                if (info.heading_level == 0) {
+                    attr = ATTR_BOLD;
+                }
+            }
+            if (state->in_italic) {
+                style |= GSTYLE_ITALIC;
+                if (info.heading_level == 0 && !state->in_bold) {
+                    attr = ATTR_ITALIC;
+                }
+            }
+        }
+
+        if (pos_is_selected(app, line_start + i)) {
+            attr = ATTR_SELECTION;
+            style = 0;
+        }
+
+        if (draw_col + scale_x - 1 <= GRAPHICS_COLS) {
+            write_graphics_styled_char_attr(row,
+                                            draw_col,
+                                            line[i],
+                                            attr,
+                                            style,
+                                            scale_x,
+                                            scale_y);
+        }
+        draw_col += scale_x;
+        ++i;
+    }
+
+    return next_pos;
+}
+
 static void draw_editor(const AppState *app)
 {
     unsigned pos = app->view_top;
+    unsigned next_pos;
     MarkdownState state;
     int row;
+    int height;
     int status_row = status_row_for_app(app);
 
     compute_inline_state_at(app, app->view_top, &state);
-    for (row = EDIT_TOP_ROW; row < status_row; ++row) {
-        pos = draw_text_line(app, pos, row, &state);
+    row = EDIT_TOP_ROW;
+    while (row < status_row) {
+        if (graphics_active) {
+            height = graphics_line_height_at(app, pos);
+            next_pos = draw_graphics_text_line(app, pos, row, &state);
+            pos = next_pos;
+            row += height;
+        } else {
+            pos = draw_text_line(app, pos, row, &state);
+            ++row;
+        }
+    }
+}
+
+static void advance_state_over_line(const AppState *app,
+                                    unsigned pos,
+                                    MarkdownState *state)
+{
+    char line[SCREEN_COLS];
+    unsigned char attrs[SCREEN_COLS];
+    unsigned len;
+
+    read_line(app, pos, line, &len);
+    compute_markdown_attrs(line, len, attrs, state);
+}
+
+static void draw_graphics_line_covering_row(const AppState *app, int row)
+{
+    unsigned pos = app->view_top;
+    MarkdownState state;
+    int scan_row = EDIT_TOP_ROW;
+    int height;
+    int status_row = status_row_for_app(app);
+
+    compute_inline_state_at(app, app->view_top, &state);
+
+    while (scan_row < status_row) {
+        height = graphics_line_height_at(app, pos);
+        if (row >= scan_row && row < scan_row + height) {
+            draw_graphics_text_line(app, pos, scan_row, &state);
+            return;
+        }
+
+        advance_state_over_line(app, pos, &state);
+        pos = next_line_start(app, pos);
+        scan_row += height;
     }
 }
 
@@ -584,6 +958,11 @@ static void draw_editor_line_at_row(const AppState *app, int row)
     unsigned pos = app->view_top;
     int scan_row = EDIT_TOP_ROW;
     MarkdownState state;
+
+    if (graphics_active) {
+        draw_graphics_line_covering_row(app, row);
+        return;
+    }
 
     compute_inline_state_at(app, app->view_top, &state);
 
@@ -609,6 +988,95 @@ static void draw_editor_line_at_row(const AppState *app, int row)
     }
 
     draw_text_line(app, pos, row, &state);
+}
+
+static int graphics_cursor_col_from_line(const AppState *app)
+{
+    char line[SCREEN_COLS];
+    LineRenderInfo info;
+    MarkdownState state;
+    unsigned line_start;
+    unsigned len;
+    unsigned target;
+    unsigned i;
+    int draw_col;
+    int scale_x;
+
+    line_start = line_start_before(app, app->cursor_pos);
+    read_line(app, line_start, line, &len);
+    analyze_line(line, len, &info);
+    compute_inline_state_at(app, line_start, &state);
+
+    target = app->cursor_pos - line_start;
+    if (target > len) {
+        target = len;
+    }
+
+    draw_col = 1;
+    if (info.list_line || info.quote_line) {
+        draw_col = 3;
+    }
+
+    if (target <= info.content_start) {
+        return draw_col;
+    }
+
+    i = info.content_start;
+    while (i < target && draw_col <= GRAPHICS_COLS) {
+        if (line[i] == '`') {
+            state.in_code = !state.in_code;
+            ++i;
+            continue;
+        }
+
+        if (!state.in_code &&
+            i + 1 < len &&
+            line[i] == '*' &&
+            line[i + 1] == '*') {
+            state.in_bold = !state.in_bold;
+            i += 2;
+            continue;
+        }
+
+        if (!state.in_code && line[i] == '*') {
+            state.in_italic = !state.in_italic;
+            ++i;
+            continue;
+        }
+
+        scale_x = info.heading_level == 1 ? 2 : 1;
+        draw_col += scale_x;
+        ++i;
+    }
+
+    if (draw_col > GRAPHICS_COLS) {
+        draw_col = GRAPHICS_COLS;
+    }
+
+    return draw_col;
+}
+
+static int graphics_cursor_char_visible(const AppState *app)
+{
+    char line[SCREEN_COLS];
+    LineRenderInfo info;
+    unsigned line_start;
+    unsigned len;
+    unsigned target;
+
+    line_start = line_start_before(app, app->cursor_pos);
+    read_line(app, line_start, line, &len);
+    analyze_line(line, len, &info);
+    target = app->cursor_pos - line_start;
+
+    if (target >= len || target < info.content_start) {
+        return 0;
+    }
+    if (line[target] == '`' || line[target] == '*') {
+        return 0;
+    }
+
+    return 1;
 }
 
 void screen_set_mode_80x25(void)
@@ -647,8 +1115,6 @@ void screen_place_cursor(const AppState *app)
     int row = cursor_row_from_view(app);
     int col = (int)line_col(app, app->cursor_pos) + 1;
     char cursor_ch = ' ';
-    unsigned line_start;
-    unsigned pos;
     int old_row;
     int status_row = status_row_for_app(app);
 
@@ -670,6 +1136,8 @@ void screen_place_cursor(const AppState *app)
         return;
     }
 
+    col = graphics_cursor_col_from_line(app);
+
     old_row = last_cursor_row;
     if (last_cursor_row >= EDIT_TOP_ROW && last_cursor_row < status_row) {
         draw_editor_line_at_row(app, last_cursor_row);
@@ -679,10 +1147,10 @@ void screen_place_cursor(const AppState *app)
         draw_editor_line_at_row(app, row);
     }
 
-    line_start = line_start_before(app, app->cursor_pos);
-    pos = line_start + (unsigned)(col - 1);
-    if (pos < app->text_len && app->text_buf[pos] != '\n') {
-        cursor_ch = app->text_buf[pos];
+    if (graphics_cursor_char_visible(app) &&
+        app->cursor_pos < app->text_len &&
+        app->text_buf[app->cursor_pos] != '\n') {
+        cursor_ch = app->text_buf[app->cursor_pos];
     }
 
     write_graphics_char_attr(row, col, cursor_ch, ATTR_SELECTION);

@@ -16,7 +16,7 @@ The current implementation is a working text-mode prototype built with Open Watc
 Implemented now:
 
 - 80x25 text-mode UI.
-- Toggleable VGA graphics rendering mode via Ctrl+M.
+- Retained but paused VGA graphics rendering mode, still reachable via Ctrl+M for experiments.
 - Direct writes to VGA text memory at `B800:0000` for editor rendering.
 - BIOS calls only for setting video mode and cursor position.
 - Top toolbar with formatting help.
@@ -29,9 +29,9 @@ Implemented now:
 - Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
 - Markdown syntax markers are dimmed rather than hidden in text mode.
-- Current graphics mode is VGA mode 12h, 640x480, 16 colors, using a direct planar glyph blitter as an 80x40 fixed character grid with 8x12 cells.
-- The current graphics renderer uses the BIOS 8x8 ROM font pointer and scales glyphs to 8x12; the next graphics milestone is a bundled bitmap font for consistent appearance.
-- Graphics mode maps the text-mode attributes to a graphics-specific palette so the document surface keeps a blue editor background with readable foreground colors.
+- Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree and can still be toggled with Ctrl+M, but it is not part of the active product direction and should not be advertised in the UI.
+- The retained graphics mode uses VGA mode 12h, 640x480, 16 colors, with a direct planar glyph blitter as an 80x40 fixed character grid using 8x12 cells.
+- The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
 - Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 
@@ -47,7 +47,7 @@ Current key bindings:
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
 | Ctrl+L | Load `TEST.MD` |
 | Ctrl+S | Save `TEST.MD` |
-| Ctrl+M | Toggle text/graphics rendering mode |
+| Ctrl+M | Hidden experimental toggle for retained graphics mode |
 | Shift+Arrow | Select text |
 | Esc | Exit |
 
@@ -111,12 +111,12 @@ The editor should have multiple display backends behind a common rendering inter
 Recommended order:
 
 1. 80x25 text mode editor as a bootstrap and fallback.
-2. VGA 640x480 16-color graphics-text editor as the main rich editing mode.
-3. 80x43/80x50 VGA text mode as an alternate fast/dense mode.
-4. VGA text mode with custom font as a lower-cost visual experiment.
-5. Separate page-style preview after the editor is usable.
+2. 80x43/80x50 VGA text mode as an alternate fast/dense mode.
+3. VGA text mode with custom font as a lower-cost visual experiment.
+4. Separate page-style preview after the editor is usable.
+5. Parked VGA 640x480 16-color graphics-text editor, retained only as an experimental toggle for now.
 
-The important design rule is that editing should remain line-oriented and fast even when the primary UI is graphical. The rich editor mode should draw text itself in VGA graphics memory, but it should not become a full page layout engine while typing. Page-style preview can be separate.
+The important design rule is that editing should remain line-oriented and fast. Active work should focus on making the text-mode editor useful before returning to pixel-rendered graphics work.
 
 ### Backend 1: Text Mode
 
@@ -157,7 +157,7 @@ This gives a distinctive look while preserving text-mode speed.
 
 ### Backend 3: VGA Graphics-Text Editor
 
-This is the recommended main rich editing mode once the text-mode bootstrap works.
+Development of this backend is abandoned for now. The code remains available behind the hidden Ctrl+M toggle so the experiment is not lost, but it is not part of the active UI or near-term roadmap.
 
 Likely mode:
 
@@ -183,7 +183,7 @@ Performance rules:
 - Avoid proportional page layout while typing.
 - Use a fixed line grid first; add variable line heights only after measuring.
 
-This mode is the best balance for the project: it provides WYSIWYG-ish Markdown styling while keeping the mental model closer to a fast editor than a word processor.
+Do not invest more product work here until the text-mode editor has matured. If this backend is resumed later, it should get a bundled bitmap font and a cleaner rendering abstraction before additional WYSIWYG behavior.
 
 ### Backend 4: VGA Graphics Preview
 
@@ -392,7 +392,7 @@ That API is intentionally cell-oriented for the first editor. A graphics preview
 9. Search and basic command prompt.
 10. Bounded undo.
 11. Text-mode split view or preview mode.
-12. Experimental VGA graphics preview.
+12. Optional revisit of the parked VGA graphics experiment.
 13. Font renderer profiling and optimization.
 14. Real hardware performance pass.
 
@@ -410,7 +410,7 @@ Implemented scope:
 - Support Shift+Arrow text selection.
 - Save with Ctrl+S.
 - Load with Ctrl+L.
-- Toggle text/graphics rendering with Ctrl+M.
+- Retain the hidden Ctrl+M text/graphics rendering toggle for experiments.
 - Exit with Esc.
 - Show filename, dirty marker, file commands, and status message in the bottom bar.
 - Show formatting commands in the top bar.
@@ -572,9 +572,9 @@ The mounted DOSBox-X environment is the normal development target; real hardware
 
 ## Recommended Initial Direction
 
-Start with a fast text-mode editor and a rendering abstraction. Build enough editor core to be useful before investing in graphics mode. Then add VGA text enhancements, including a custom font, before attempting smooth graphics-mode rendering.
+Start with a fast text-mode editor and a rendering abstraction. Build enough editor core to be useful before returning to graphics mode. VGA text enhancements, including a custom font, are now the preferred visual path.
 
-This path gives a usable DOS Markdown editor early and still leaves room for the custom VGA renderer as the project's distinctive feature.
+This path gives a usable DOS Markdown editor early and keeps the custom VGA renderer as a parked experiment rather than the main product bet.
 
 ## Current Working Defaults
 
@@ -586,7 +586,7 @@ Until proven otherwise, use these defaults for implementation:
 - 286 instruction compatibility.
 - 8-bit ASCII/DOS OEM code page text; no UTF-8 support.
 - 80x25 text mode as the current implemented mode.
-- VGA mode 12h graphics-text as the main rich editing mode after bootstrap.
+- VGA mode 12h graphics-text retained as hidden experimental code only.
 - VGA 80x50 optional fast/dense text mode.
 - Fixed byte buffer for the current prototype; gap buffer plus line index as the next editor-core milestone.
 - Markdown syntax toggles first; lightweight Markdown rendering/styling next.
