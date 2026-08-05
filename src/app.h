@@ -24,6 +24,7 @@ typedef struct AppState {
     int line_dirty;
     int status_dirty;
     int selection_active;
+    int graphics_mode;
 } AppState;
 
 #endif

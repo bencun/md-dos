@@ -533,6 +533,7 @@ void editor_init(AppState *app)
     app->line_dirty = 0;
     app->status_dirty = 0;
     app->selection_active = 0;
+    app->graphics_mode = 0;
 }
 
 void editor_handle_key(AppState *app, int key)
@@ -570,4 +571,20 @@ void editor_handle_key(AppState *app, int key)
         }
         break;
     }
+}
+
+void editor_handle_input(AppState *app, int ascii, int scan)
+{
+    if (ascii == 0) {
+        handle_extended_key(app, scan);
+        return;
+    }
+
+    if (ascii == 13 && scan == 0x32) {
+        app->graphics_mode = !app->graphics_mode;
+        app->screen_dirty = 1;
+        return;
+    }
+
+    editor_handle_key(app, ascii);
 }

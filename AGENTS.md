@@ -2,10 +2,9 @@
 
 ## Build And Run
 
-- Use `./scripts/build.sh` to build the project after code changes.
+- Use `./scripts/build.sh` to build the project after code changes. Always execute with approval/escalation flow. It won't run with sandboxing.
 - Do not run `./scripts/run.sh`.
 - Running the DOS app is a manual user step because it opens an interactive DOSBox-X session.
-- If `./scripts/build.sh` fails because DOSBox-X cannot launch under sandboxing, rerun the same command with the required approval/escalation flow.
 
 ## Project Layout
 

@@ -3,13 +3,25 @@
 #include "fileio.h"
 #include "screen.h"
 
-#include <conio.h>
+#include <dos.h>
 
 static AppState app;
+
+static void read_key(int *ascii, int *scan)
+{
+    union REGS regs;
+
+    regs.h.ah = 0x00;
+    int86(0x16, &regs, &regs);
+    *ascii = regs.h.al;
+    *scan = regs.h.ah;
+}
 
 int main(void)
 {
     int viewport_changed;
+    int ascii;
+    int scan;
 
     screen_set_mode_80x25();
     editor_init(&app);
@@ -17,7 +29,8 @@ int main(void)
     screen_redraw(&app);
 
     while (app.running) {
-        editor_handle_key(&app, getch());
+        read_key(&ascii, &scan);
+        editor_handle_input(&app, ascii, scan);
         if (!app.running) {
             break;
         }

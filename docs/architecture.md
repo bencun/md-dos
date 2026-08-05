@@ -16,6 +16,7 @@ The current implementation is a working text-mode prototype built with Open Watc
 Implemented now:
 
 - 80x25 text-mode UI.
+- Toggleable VGA graphics rendering mode via Ctrl+M.
 - Direct writes to VGA text memory at `B800:0000` for editor rendering.
 - BIOS calls only for setting video mode and cursor position.
 - Top toolbar with formatting help.
@@ -28,6 +29,9 @@ Implemented now:
 - Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
 - Markdown syntax markers are dimmed rather than hidden in text mode.
+- Current graphics mode is VGA mode 12h, 640x480, 16 colors, using a direct planar glyph blitter as an 80x40 fixed character grid with 8x12 cells.
+- The current graphics renderer uses the BIOS 8x8 ROM font pointer and scales glyphs to 8x12; the next graphics milestone is a bundled bitmap font for consistent appearance.
+- Graphics mode maps the text-mode attributes to a graphics-specific palette so the document surface is black/dark text on a light background instead of the text-mode blue editor background.
 - Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 
@@ -43,6 +47,7 @@ Current key bindings:
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
 | Ctrl+L | Load `TEST.MD` |
 | Ctrl+S | Save `TEST.MD` |
+| Ctrl+M | Toggle text/graphics rendering mode |
 | Shift+Arrow | Select text |
 | Esc | Exit |
 
@@ -405,6 +410,7 @@ Implemented scope:
 - Support Shift+Arrow text selection.
 - Save with Ctrl+S.
 - Load with Ctrl+L.
+- Toggle text/graphics rendering with Ctrl+M.
 - Exit with Esc.
 - Show filename, dirty marker, file commands, and status message in the bottom bar.
 - Show formatting commands in the top bar.
