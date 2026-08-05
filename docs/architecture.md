@@ -45,7 +45,11 @@ Implemented now:
   Both themes apply whether Markdown highlighting is enabled or disabled.
 - Ctrl+H opens a scrollable generic-dialog help view containing all shortcuts.
 - No graphics-mode renderer or graphics-mode application state remains in the
-  implementation. Any replacement will be designed separately before code is added.
+  DOS application.
+- The font foundation for a future read-only Markdown Preview is implemented:
+  pinned Go 2.010 TrueType sources, a host-side FreeType rasterizer, a validated
+  11-face CP437 bitmap pack, and a 640x480 typography specimen. No graphics
+  backend, Preview controller, or Preview layout engine is implemented yet.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - Frame-based keyboard input: after each action and redraw, pending BIOS keyboard events are discarded so typematic repeats or keys entered during a slow operation are not replayed as a backlog.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
@@ -99,6 +103,7 @@ The code should avoid compiler-specific features in core modules. Isolate compil
 | Memory model | Large model first | Simpler access to code/data beyond one 64 KB segment. |
 | Runtime allocation | Few long-lived arenas plus explicit scratch buffers | Reduces heap fragmentation and makes failures easier to handle. |
 | Initial video requirement | 80x25 color text mode | Useful on broad hardware and matches the implemented renderer. |
+| Planned Preview video | VGA mode 12h, 640x480x16 | Standard VGA resolution is sufficient for readable proportional type. |
 
 Large model is the pragmatic first choice because the editor will quickly exceed tiny/small-model comfort if it has file buffers, line indexes, undo data, Markdown state, and rendering caches. The cost is larger pointers and slower far data access. To control that cost, hot structures should use compact indexes and offsets instead of storing far pointers everywhere.
 
@@ -136,6 +141,13 @@ Current large-file budget:
 | Document cache data | about 32 KB |
 | Visible line scratch | screen-width buffers |
 | Position type | 32-bit byte offsets |
+
+The generated Preview font pack is 89,010 bytes on disk. Its eleven face
+blocks range from about 4.6 KB to 14 KB, and each block is independently below
+the 64 KB large-model object limit. The future Preview loader will seek to and
+allocate faces separately when Preview starts, then release them when returning
+to the editor. Normal text-mode editing therefore pays no resident font-memory
+cost.
 
 The scratch-page chain is doubly linked. Forward and backward navigation start
 from the most recently located page, so nearby cursor movement does not restart
@@ -192,11 +204,93 @@ Markdown support in this backend should focus on syntax styling:
 - Blockquotes and list markers styled
 - Status bar and command line kept simple
 
-There is intentionally no graphics-mode backend, graphics-mode state, mode
-switching path, pixel blitter, or graphics-specific Markdown layout in the
-current architecture. Requirements and interfaces for a replacement renderer
-will be established in a separate design pass rather than inherited from the
-removed experiment.
+There is currently no graphics-mode backend, graphics-mode state, mode
+switching path, pixel blitter, or graphics-specific Markdown layout in the DOS
+application. A replacement has now been scoped as a separate read-only Preview,
+and its decisions are recorded below rather than inherited from the removed
+experiment.
+
+## Planned Markdown Preview
+
+Preview will be a synchronous modal operation entered from the text editor. It
+will render the current document, including unsaved changes, but it will not
+allow editing. The controller will own its graphics state locally:
+
+```text
+mode 03h editor -> preview_run(document) -> mode 12h read-only loop
+                <- restore mode 03h and redraw editor <-
+```
+
+This design deliberately avoids a persistent graphics flag and graphics-mode
+branches throughout the editor. Preview has its own reading position; entering
+and leaving it does not alter the editor cursor or viewport. Page navigation is
+the initial interaction model. Smooth pixel scrolling is not required for the
+first version.
+
+### VGA Backend
+
+- BIOS mode 12h provides the required 640x480, 16-color baseline.
+- BIOS selects the mode, but rendering writes directly to planar video memory
+  at `A000:0000`.
+- The primitive surface should remain small: rectangle fill, horizontal rule,
+  clipping, and transparent one-bit glyph-mask blitting.
+- Glyphs are processed a scanline at a time. There is no per-pixel BIOS output.
+- No 153,600-byte conventional-memory framebuffer is allocated. Direct drawing
+  or a small band buffer keeps memory bounded.
+- Whole-page redraw on navigation is acceptable initially. Optimization must
+  be driven by measurements on the 16 MHz 386SX and the constrained 286 DOSBox-X
+  profile.
+- VESA modes may become an optional later backend, but are not a requirement.
+- All normal/error exits from Preview converge on a text-mode restoration path.
+
+### Font Assets
+
+The Preview family uses the Go 2.010 fonts created by Bigelow & Holmes for the
+Go project. Their BSD-style redistribution terms are retained in
+`third_party/go-fonts/LICENSE.txt`. The repository vendors five pinned TrueType
+inputs: proportional regular, bold, italic, and bold-italic plus monospaced
+regular.
+
+`tools/fontpack/fontpack.c` is a host-only FreeType program. It uses exact pixel
+sizes, requests the monochrome TrueType interpreter, and emits row-aligned
+one-bit glyph masks. CP437 bytes are mapped to Unicode before rasterization;
+the IBM display meanings are used for byte positions `01h` through `1Fh` and
+`7Fh`. Every face contains 256 direct byte-indexed glyph records with bitmap
+offset, size, bearings, advance, and stride.
+
+The committed `assets/MDFONT.DAT` contains:
+
+| Role | Face tags | Size |
+| --- | --- | ---: |
+| Body | `BODYR15`, `BODYB15`, `BODYI15`, `BODYX15` | 15 px |
+| Code | `CODE14` | 14 px |
+| H3 | `H3B18`, `H3X18` | 18 px |
+| H2 | `H2B22`, `H2X22` | 22 px |
+| H1 | `H1B28`, `H1X28` | 28 px |
+
+The pack has a versioned little-endian header and directory. Each face is a
+separate sub-64-KB block so a future 16-bit loader never needs a huge object.
+The exact format and regeneration procedure are documented in
+`tools/fontpack/README.md`. Normal DOS builds use the checked-in pack and do
+not require FreeType. `scripts/sync-to-mount.sh` copies it to
+`C:\MDFONT.DAT` and copies the font terms to `C:\GOFONT.TXT`.
+
+### Markdown Layout
+
+The current Markdown API returns a style value for every source byte. Preview
+needs a semantic stream in addition to that highlighter representation:
+
+- Block events for paragraphs, H1-H3 headings, nested lists, nested quotes,
+  thematic rules, fenced/indented code, and reference definitions.
+- Inline text runs with independent bold, italic, code, and link flags.
+- Source ranges so layout checkpoints can return to a document position.
+- Visible text with Markdown markers and link destinations removed.
+
+The Preview layout engine should consume these events incrementally rather than
+building a full document tree. It will retain complete layout only for the
+current and adjacent pages plus sparse source/parser/vertical checkpoints for
+backward navigation. This preserves the editor's large-document behavior and
+keeps conventional-memory use predictable.
 
 ## Editor Core
 
@@ -223,6 +317,15 @@ src/
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
               Maps Markdown style classes to text-mode attributes.
   screen.h
+
+assets/
+  MDFONT.DAT Generated Preview bitmap family; checked in for DOS builds.
+
+third_party/go-fonts/
+  Pinned Go 2.010 TrueType inputs, license, provenance, and checksums.
+
+tools/fontpack/
+  Host-side FreeType converter, format documentation, and generation script.
 ```
 
 The current buffer is a disk-backed paged document:

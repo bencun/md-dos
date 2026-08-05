@@ -40,3 +40,8 @@ This workflow was setup so that agents can write and build the code and a human 
 No actual markdown rendering. There is only syntax highlighting which can be disabled via Ctrl+M.
 
 Everything is running in text mode.
+
+The agreed Preview foundation uses VGA mode 12h at 640x480x16 and a pinned,
+freely redistributable Go bitmap family. The host-side generator and the
+checked-in `assets/MDFONT.DAT` pack are implemented; the DOS graphics backend
+and read-only Markdown layout are not implemented yet.

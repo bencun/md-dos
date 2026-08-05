@@ -4,6 +4,8 @@ set -eu
 repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 src_dir="$repo_root/src"
 sample_dir="$repo_root/samples"
+asset_dir="$repo_root/assets"
+go_font_dir="$repo_root/third_party/go-fonts"
 dest_dir="$repo_root/mount/c/src/mddos"
 build_dir="$repo_root/mount/c/build"
 sample_dest="$repo_root/mount/c"
@@ -20,11 +22,26 @@ if [ ! -f "$sample_dir/TEST.MD" ]; then
     exit 1
 fi
 
+if [ ! -f "$asset_dir/MDFONT.DAT" ]; then
+    echo "Generated preview font pack not found:" >&2
+    echo "  $asset_dir/MDFONT.DAT" >&2
+    echo "Run ./tools/fontpack/build-fonts.sh first." >&2
+    exit 1
+fi
+
+if [ ! -f "$go_font_dir/LICENSE.txt" ]; then
+    echo "Go font license not found:" >&2
+    echo "  $go_font_dir/LICENSE.txt" >&2
+    exit 1
+fi
+
 rm -rf "$dest_dir"
 mkdir -p "$dest_dir" "$build_dir"
 cp -R "$src_dir/." "$dest_dir/"
 cp "$sample_dir/TEST.MD" "$dest_dir/TEST.MD"
 cp "$sample_dir/TEST.MD" "$sample_dest/TEST.MD"
+cp "$asset_dir/MDFONT.DAT" "$sample_dest/MDFONT.DAT"
+cp "$go_font_dir/LICENSE.txt" "$sample_dest/GOFONT.TXT"
 
 awk 'BEGIN {
   for (i = 0; i < 4096; ++i) {
@@ -59,5 +76,8 @@ echo "  $dest_dir"
 echo "Copied sample Markdown to:"
 echo "  $dest_dir/TEST.MD"
 echo "  $sample_dest/TEST.MD"
+echo "Copied preview font resources to:"
+echo "  $sample_dest/MDFONT.DAT"
+echo "  $sample_dest/GOFONT.TXT"
 echo "Generated large-file test samples under:"
 echo "  $sample_dest"
