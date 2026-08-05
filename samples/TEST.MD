@@ -12,9 +12,9 @@ make screen updates and scrolling problems obvious on real DOS hardware.
 - Type in the middle of a paragraph.
 - Use Backspace and Delete inside a line.
 - Press Enter in several places.
-- Try F3, F4, and F5 to add heading prefixes.
-- Try F6 or Ctrl+L to add a list marker.
-- Save with F2, exit, then load again with F1.
+- Try F1, F2, and F3 to toggle heading prefixes.
+- Try F4 to toggle list markers.
+- Save with Ctrl+S, exit, then load again with Ctrl+L.
 
 ## Formatting Samples
 

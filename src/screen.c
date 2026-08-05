@@ -124,10 +124,10 @@ static int cursor_row_from_view(const AppState *app)
 
 static void draw_toolbar(void)
 {
-    fill_row(TOOLBAR_ROW, 0x1f);
+    fill_row(TOOLBAR_ROW, 0x70);
     draw_padded(TOOLBAR_ROW, 1,
-                " F1 Load  F2 Save | F3 H1  F4 H2  F5 H3 | Ctrl+B B  Ctrl+I I | F6 List ",
-                SCREEN_COLS, 0x1f);
+                " F1 H1 | F2 H2 | F3 H3 | F4 List | Ctrl+B Bold | Ctrl+I Italic ",
+                SCREEN_COLS, 0x70);
 }
 
 static void draw_status(const AppState *app)
@@ -135,7 +135,7 @@ static void draw_status(const AppState *app)
     char status[SCREEN_COLS + 1];
 
     sprintf(status,
-            " Esc Quit | Ctrl+B Bold  Ctrl+I Italic  Ctrl+L List | %s %c | %s ",
+            " %.12s%c | Ctrl+L Load | Ctrl+S Save | Esc Exit | %.20s ",
             app->filename, app->dirty ? '*' : ' ', app->message);
     fill_row(STATUS_ROW, 0x70);
     draw_padded(STATUS_ROW, 1, status, SCREEN_COLS, 0x70);

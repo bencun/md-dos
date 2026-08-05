@@ -489,21 +489,15 @@ static void handle_extended_key(AppState *app, int key)
         delete_char(app);
         break;
     case 59:
-        file_load(app);
-        break;
-    case 60:
-        file_save(app);
-        break;
-    case 61:
         toggle_heading(app, 1);
         break;
-    case 62:
+    case 60:
         toggle_heading(app, 2);
         break;
-    case 63:
+    case 61:
         toggle_heading(app, 3);
         break;
-    case 64:
+    case 62:
         toggle_list(app);
         break;
     default:
@@ -518,7 +512,7 @@ void editor_init(AppState *app)
     strcpy(app->text_buf,
            "# Welcome to MD-DOS\n\n"
            "Start typing Markdown here.\n\n"
-           "F1 loads TEST.MD. F2 saves TEST.MD.\n");
+           "Ctrl+L loads TEST.MD. Ctrl+S saves TEST.MD.\n");
     app->text_len = strlen(app->text_buf);
     app->cursor_pos = app->text_len;
     app->sel_anchor = app->cursor_pos;
@@ -555,7 +549,10 @@ void editor_handle_key(AppState *app, int key)
         toggle_inline_marker(app, "*");
         break;
     case 12:
-        toggle_list(app);
+        file_load(app);
+        break;
+    case 19:
+        file_save(app);
         break;
     default:
         if (key >= 32 && key <= 126) {
