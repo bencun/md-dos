@@ -33,10 +33,13 @@ A very rough development workflow is in place:
 This workflow was setup so that agents can write and build the code and a human then tests it manually.
 
 
-## Other/future features
+## Markdown Preview
 
-### [future improvement] Actual Markdown rendering
-
-No actual markdown rendering. There is only syntax highlighting which can be disabled via Ctrl+M.
-
-Everything is running in text mode.
+F5 opens the current document, including unsaved edits, as a read-only
+640x480x16 VGA Preview. It uses proportional Go bitmap faces for headings,
+body emphasis, links, and monospaced code; hides Markdown syntax and link
+destinations; and renders lists, blockquotes, rules, and code blocks. Page with
+Left/Right or Page Up/Page Down and press Home for the first page. While in
+Preview, F5 rotates through the vivid original “Retro” palette and subdued,
+high-contrast Light and Dark palettes. Esc returns to the unchanged text-mode
+editor.

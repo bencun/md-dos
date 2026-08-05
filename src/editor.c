@@ -2,6 +2,7 @@
 
 #include "fileio.h"
 #include "help.h"
+#include "preview.h"
 #include "screen.h"
 
 #include <conio.h>
@@ -861,6 +862,11 @@ static void handle_extended_key(AppState *app, int key)
         break;
     case 62:
         toggle_list(app);
+        break;
+    case 63:
+        preview_run(&app->doc, app->filename,
+                    app->message, sizeof(app->message));
+        app->screen_dirty = 1;
         break;
     default:
         break;
