@@ -9,6 +9,40 @@
 - Prioritize high editing performance and predictable memory use.
 - Explore richer Markdown display modes, including custom VGA font rendering, without making graphics mode a prerequisite for a usable editor.
 
+## Current Project State
+
+The current implementation is a working text-mode prototype built with Open Watcom for DOS and run under DOSBox-X.
+
+Implemented now:
+
+- 80x25 text-mode UI.
+- Direct writes to VGA text memory at `B800:0000` for editor rendering.
+- BIOS calls only for setting video mode and cursor position.
+- Top toolbar with formatting help.
+- Bottom status bar with filename, dirty marker, file commands, and status message.
+- Byte-oriented editing buffer with no UTF-8 handling.
+- `TEST.MD` load/save.
+- Startup auto-loads `C:\TEST.MD` when present.
+- Selection with Shift+Arrow.
+- Markdown toggles for H1/H2/H3, list, bold, and italic.
+- Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
+- DOSBox-X-only build workflow using `scripts/build.sh`.
+
+Current key bindings:
+
+| Key | Action |
+| --- | --- |
+| F1 | Toggle H1 on current/selected line(s) |
+| F2 | Toggle H2 on current/selected line(s) |
+| F3 | Toggle H3 on current/selected line(s) |
+| F4 | Toggle list marker on current/selected line(s) |
+| Ctrl+B | Toggle bold markers around selection or insert bold markers at cursor |
+| Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
+| Ctrl+L | Load `TEST.MD` |
+| Ctrl+S | Save `TEST.MD` |
+| Shift+Arrow | Select text |
+| Esc | Exit |
+
 ## Platform Baseline
 
 The practical baseline should be MS-DOS 5.0, 286 CPU, VGA preferred, and conventional memory only for the first implementation. DOS 5 is a good target because it is common on late 286/386 systems and avoids spending early design effort on very old DOS behavior.
@@ -206,34 +240,28 @@ Suggested font path:
 
 The editor core should not depend on the display backend.
 
-Suggested modules:
+Current modules:
 
 ```text
 src/
-  core/
-    buffer.c
-    cursor.c
-    editor.c
-    line_index.c
-    undo.c
-    viewport.c
-  markdown/
-    block_scan.c
-    inline_scan.c
-    syntax.c
-  platform/
-    dos_file.c
-    dos_input.c
-    dos_memory.c
-    dos_timer.c
-    video_text.c
-    video_vga.c
-  ui/
-    command.c
-    status.c
+  app.h       Shared AppState, screen constants, buffer sizes.
+  main.c      Program entry and event loop.
+  editor.c    Cursor movement, selection, editing, key handling, Markdown toggles.
+  editor.h
+  fileio.c    TEST.MD load/save.
+  fileio.h
+  screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
+  screen.h
 ```
 
-The first version should use the simplest buffer that can be fast enough:
+The current buffer is a fixed-size byte array inside `AppState`:
+
+- `TEXT_CAP` is currently 4096 bytes.
+- The app state is static storage, not stack storage.
+- Saves write the buffer bytes as-is.
+- Load truncates to fit the fixed buffer.
+
+The next buffer milestone should use the simplest model that can be fast enough:
 
 - Gap buffer for local edits.
 - Line offset table for navigation and redraw.
@@ -241,6 +269,21 @@ The first version should use the simplest buffer that can be fast enough:
 - Undo as a bounded operation log.
 
 A piece table is attractive for larger files and durable undo, but it is more complex. Defer it unless the gap buffer proves limiting.
+
+## Text Encoding
+
+The editor is byte-oriented. It should not support UTF-8 in the initial design.
+
+Working rules:
+
+- Treat files as streams of 8-bit bytes.
+- Target ASCII plus the active DOS OEM code page, such as CP437 or a regional DOS code page.
+- Do not decode, validate, normalize, or emit UTF-8.
+- Do not convert between UTF-8, Windows ANSI code pages, and DOS OEM code pages.
+- Render bytes according to the active DOS text/font environment.
+- Save the buffer bytes as-is.
+
+This matches the MS-DOS target and keeps cursor movement, file offsets, selection, wrapping, and rendering simple. UTF-8 would make byte offsets differ from character positions and would complicate editing and display on 286-class hardware. If character conversion is ever added, it should be an explicit import/export feature, not the editor's internal text model.
 
 ## Markdown Scope
 
@@ -346,23 +389,26 @@ That API is intentionally cell-oriented for the first editor. A graphics preview
 
 ## First Prototype
 
-The first prototype should answer one question: can the editor core, buffer, line index, input loop, and text renderer feel instant on the target 386SX-class machine?
+The current prototype answers one question: can the text-mode UI, input loop, direct video-memory rendering, file I/O, selection, and Markdown toggles work under DOSBox-X before moving to richer rendering?
 
-Scope:
+Implemented scope:
 
 - Build as a 16-bit DOS `.EXE`.
 - Start in 80x25 color text mode.
-- Accept a filename on the command line.
-- Load a plain text or Markdown file into memory.
+- Auto-load `TEST.MD` from the DOS `C:` drive when present.
 - Support basic insertion, deletion, Enter, Backspace, and Tab.
-- Support arrow keys, Page Up, Page Down, Home, End, Ctrl+Home, and Ctrl+End.
-- Save with a simple command such as Ctrl+S.
-- Quit with a simple command such as Ctrl+Q.
-- Show filename, dirty state, line, column, and free memory estimate in a status bar.
-- Redraw by dirty lines, with full redraw available as a fallback.
-- Highlight only cheap Markdown constructs at first: headings, list markers, blockquote markers, code fences, and inline backtick spans.
+- Support arrow keys, Home, End, and Delete.
+- Support Shift+Arrow text selection.
+- Save with Ctrl+S.
+- Load with Ctrl+L.
+- Exit with Esc.
+- Show filename, dirty marker, file commands, and status message in the bottom bar.
+- Show formatting commands in the top bar.
+- Use direct VGA text-memory writes for editor rendering.
+- Redraw by cursor line for simple edits, with full redraw available as a fallback.
+- Toggle Markdown syntax markers for H1/H2/H3, list, bold, and italic.
 
-Out of scope for the first prototype:
+Still out of scope:
 
 - Mouse support.
 - Split panes.
@@ -372,6 +418,9 @@ Out of scope for the first prototype:
 - Multiple open files.
 - Files larger than the initial memory budget.
 - Crash recovery.
+- Page Up/Page Down and Ctrl+Home/Ctrl+End.
+- Undo.
+- Real gap buffer and line index.
 
 Acceptance criteria:
 
@@ -391,82 +440,81 @@ Instrumentation to add early:
 
 ## Development Experience on macOS
 
-The development loop should use DOSBox-X exclusively. macOS is the editor and launcher host, but compiling and running happen inside the DOS environment using Open Watcom for DOS.
+The development loop uses DOSBox-X exclusively for DOS builds and runs. macOS is the editing and orchestration host, but the project is compiled inside the DOS environment using Open Watcom for DOS.
 
-Recommended repository-local environment:
+Current repository-local environment:
 
 ```text
 dosbox-x/
   readme.md
-  <local DOSBox-X executable, ignored by git>
+  dosbox-x.app/        ignored by git
 mount/
-  ow/
-    <local Open Watcom DOS install, ignored by git>
-  src/
-    <copy or mount-visible view of project source>
-  build/
-    <DOS build outputs, ignored by git>
+  c/
+    AUTOEXEC.BAT       generated by Open Watcom setup, ignored by git
+    CONFIG.SYS         generated by Open Watcom setup, ignored by git
+    TEST.MD            copied from samples/TEST.MD, ignored by git
+    WATCOM/            Open Watcom install, ignored by git
+    build.bat          tracked DOS-side build script
+    run.bat            tracked DOS-side run script
+    build/             DOS build output/logs, ignored by git
+    ow/
+      owsetup.exe      local installer, ignored by git
+      readme.md        tracked placeholder
+    src/
+      mddos/           generated source copy, ignored by git
+samples/
+  TEST.MD              tracked sample loaded by the app
+scripts/
+  sync-to-mount.sh     copies src/ and samples/TEST.MD into mount/c
+  build.sh             builds through DOSBox-X and Open Watcom
+  run.sh               runs the built app; user-owned manual step
 ```
 
-The intended workflow is:
+Current workflow:
 
 1. Edit C code on macOS.
-2. Launch the repo-local DOSBox-X executable.
-3. Mount `mount/` as the DOS `C:` drive.
-4. Set Open Watcom DOS environment variables inside DOSBox-X.
-5. Compile with `wcl`, `wmake`, or batch files inside DOSBox-X.
-6. Execute the produced DOS program immediately inside DOSBox-X.
+2. Run `scripts/build.sh`.
+3. `scripts/build.sh` calls `scripts/sync-to-mount.sh`.
+4. The sync script copies `src/` to `mount/c/src/mddos/`.
+5. The sync script copies `samples/TEST.MD` to both `mount/c/src/mddos/TEST.MD` and `mount/c/TEST.MD`.
+6. DOSBox-X mounts `mount/c` as the DOS `C:` drive.
+7. `mount/c/build.bat` calls the Open Watcom environment setup and compiles the app.
+8. Build logs and status markers are written under `mount/c/build/`.
+9. The user manually runs `scripts/run.sh` to execute the app.
 
-Example launch shape:
-
-```text
-dosbox-x/dosbox-x -c "mount c mount" -c "c:" -c "call build.bat"
-```
-
-The exact wrapper should become:
+Agents may run:
 
 ```text
-scripts/run-dosbox-x.sh
+./scripts/build.sh
 ```
 
-The DOS-side build script can live under the mounted drive:
+Agents must not run:
 
 ```text
-mount/build.bat
+./scripts/run.sh
 ```
 
-or, if keeping generated/local environment files out of git:
+Running the program is a manual user step because it opens the interactive DOSBox-X session.
+
+### Open Watcom Install
+
+Open Watcom is installed inside the mounted DOS C drive at:
 
 ```text
-scripts/dos/build.bat
+mount/c/WATCOM/
 ```
 
-The key rule is that DOSBox-X should see short, DOS-friendly paths. Source and build paths should stay compatible with 8.3 filenames unless long filename behavior is intentionally tested.
+The generated `mount/c/AUTOEXEC.BAT` sets:
 
-### Open Watcom Size
+```text
+PATH C:\WATCOM\BINW;%PATH%
+SET INCLUDE=C:\WATCOM\H
+SET WATCOM=C:\WATCOM
+SET EDPATH=C:\WATCOM\EDDAT
+SET WIPFC=C:\WATCOM\WIPFC
+```
 
-An 80 MB Open Watcom DOS installation is plausible for a broad install. The full distribution can include many compilers, libraries, headers, tools, samples, documentation, debuggers, multiple memory models, and multiple targets. The actual subset needed for this project should be much smaller.
-
-For this project, keep only the DOS-hosted pieces needed to build 16-bit DOS C programs:
-
-- C compiler driver and compiler executables.
-- Linker.
-- Librarian if static libraries are used.
-- Make tool if using `wmake`.
-- DOS C headers.
-- 16-bit DOS startup objects and libraries for the chosen memory model.
-- Any required DLL/overlay/runtime files used by the tools.
-
-Likely removable from the local repo environment:
-
-- OS/2, Windows, Win32, Novell, QNX, and non-DOS target libraries.
-- C++ libraries if the project stays C-only.
-- Samples.
-- Help files and documentation.
-- Debuggers not used in the normal loop.
-- Unused memory model libraries after the first build path is stable.
-
-Do not prune blindly at first. Start with a working full install under `mount/ow/`, then remove folders incrementally only after `build.bat` still compiles and links a clean test program.
+`mount/c/build.bat` calls `C:\AUTOEXEC.BAT` first, then falls back to `C:\WATCOM\OWSETENV.BAT` or `C:\OW\OWSETENV.BAT`.
 
 ### Real Hardware Loop
 
@@ -489,18 +537,7 @@ Real hardware test checklist:
 - Scrolling does not visibly tear or stall.
 - Memory failure paths are controlled.
 
-### Repository Scripts To Add
-
-Early scripts should be boring and repeatable:
-
-```text
-scripts/run-dosbox-x.sh     # Launch DOSBox-X with mount/ as C:
-scripts/dos/build.bat       # DOS-side Open Watcom build
-scripts/dos/run.bat         # DOS-side build and execute command
-scripts/make-testfile.sh    # Generate Markdown stress files into mount/
-```
-
-The first implementation should avoid requiring a full DOS install just to run the quick loop. The mounted DOSBox-X environment is the normal development target; real hardware remains the final performance check.
+The mounted DOSBox-X environment is the normal development target; real hardware remains the final performance check.
 
 ## Risks
 
@@ -516,12 +553,12 @@ The first implementation should avoid requiring a full DOS install just to run t
 
 ## Open Decisions
 
-- Whether the first compiler target should be Open Watcom or Borland C.
-- Whether to use small, medium, or large memory model.
-- Whether v1 should require VGA or run in plain CGA/EGA-compatible text mode.
-- Whether Markdown preview should be separate-screen, split-screen, or toggled inline.
+- Whether to keep text mode as a fallback only or continue improving it as a primary mode.
+- Whether the next buffer should be a gap buffer or piece table.
+- Whether Markdown preview should be separate-screen, split-screen, or integrated into the graphics-text editor.
 - Whether mouse support matters.
 - Whether files larger than conventional memory should be considered in the initial design.
+- Whether 640x480 16-color graphics-text should use fixed line height first or support variable heading heights early.
 
 ## Recommended Initial Direction
 
@@ -537,9 +574,10 @@ Until proven otherwise, use these defaults for implementation:
 - 16-bit DOS large memory model.
 - MS-DOS 5.0 target.
 - 286 instruction compatibility.
-- 80x25 text mode default.
+- 8-bit ASCII/DOS OEM code page text; no UTF-8 support.
+- 80x25 text mode as the current implemented mode.
 - VGA mode 12h graphics-text as the main rich editing mode after bootstrap.
 - VGA 80x50 optional fast/dense text mode.
-- Gap buffer plus line index.
-- Lightweight Markdown syntax styling.
+- Fixed byte buffer for the current prototype; gap buffer plus line index as the next editor-core milestone.
+- Markdown syntax toggles first; lightweight Markdown rendering/styling next.
 - Separate page-style preview after the rich editor is usable.
