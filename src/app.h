@@ -34,7 +34,6 @@ typedef struct AppState {
     int highlighting_enabled;
     int wrapping_enabled;
     int dark_theme;
-    int graphics_mode;
 } AppState;
 
 #endif

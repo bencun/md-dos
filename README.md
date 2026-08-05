@@ -40,5 +40,3 @@ This workflow was setup so that agents can write and build the code and a human 
 No actual markdown rendering. There is only syntax highlighting which can be disabled via Ctrl+M.
 
 Everything is running in text mode.
-
-There is an experimental graphical mode view but it's abandoned and incomplete, I might revisit this in the future once I prove this can work properly on the actual DOS hardware and try to add in proper VGA rendering with bitmap fonts or something.

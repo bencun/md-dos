@@ -10,7 +10,6 @@
 
 #define SHIFT_MASK 0x03
 #define CTRL_MASK 0x04
-#define GRAPHICS_ROWS_FOR_PAGE 40
 
 static DocPos doc_length(AppState *app)
 {
@@ -644,7 +643,7 @@ static void move_up(AppState *app, int selecting)
     DocPos new_pos;
 
     update_selection_after_move(app, selecting);
-    if (app->wrapping_enabled && !app->graphics_mode) {
+    if (app->wrapping_enabled) {
         col = screen_visual_cursor_column(app);
         if (screen_move_visual_row(app, -1, col, &new_pos)) {
             app->cursor_pos = new_pos;
@@ -669,7 +668,7 @@ static void move_down(AppState *app, int selecting)
     DocPos new_pos;
 
     update_selection_after_move(app, selecting);
-    if (app->wrapping_enabled && !app->graphics_mode) {
+    if (app->wrapping_enabled) {
         col = screen_visual_cursor_column(app);
         if (screen_move_visual_row(app, 1, col, &new_pos)) {
             app->cursor_pos = new_pos;
@@ -685,11 +684,9 @@ static void move_down(AppState *app, int selecting)
     mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
-static unsigned page_step(const AppState *app)
+static unsigned page_step(void)
 {
-    unsigned rows;
-
-    rows = app->graphics_mode ? GRAPHICS_ROWS_FOR_PAGE : SCREEN_ROWS;
+    unsigned rows = SCREEN_ROWS;
     rows -= EDIT_TOP_ROW;
     rows = (rows * 4) / 5;
     if (rows < 1) {
@@ -702,14 +699,14 @@ static unsigned page_step(const AppState *app)
 static void move_page_up(AppState *app, int selecting)
 {
     DocPos col = app->cursor_pos - app->cursor_line_start;
-    unsigned count = page_step(app);
+    unsigned count = page_step();
     DocPos prev;
     DocPos new_pos;
     unsigned moved = 0;
 
     update_selection_after_move(app, selecting);
 
-    if (app->wrapping_enabled && !app->graphics_mode) {
+    if (app->wrapping_enabled) {
         col = screen_visual_cursor_column(app);
         while (count > 0 &&
                screen_move_visual_row(app, -1, col, &new_pos)) {
@@ -732,7 +729,7 @@ static void move_page_up(AppState *app, int selecting)
         --count;
     }
 
-    count = page_step(app);
+    count = page_step();
     while (count > 0) {
         prev = previous_line_start(app, app->cursor_line_start);
         if (prev == app->cursor_line_start) {
@@ -749,14 +746,14 @@ static void move_page_up(AppState *app, int selecting)
 static void move_page_down(AppState *app, int selecting)
 {
     DocPos col = app->cursor_pos - app->cursor_line_start;
-    unsigned count = page_step(app);
+    unsigned count = page_step();
     DocPos next;
     DocPos new_pos;
     unsigned moved = 0;
 
     update_selection_after_move(app, selecting);
 
-    if (app->wrapping_enabled && !app->graphics_mode) {
+    if (app->wrapping_enabled) {
         col = screen_visual_cursor_column(app);
         while (count > 0 &&
                screen_move_visual_row(app, 1, col, &new_pos)) {
@@ -779,7 +776,7 @@ static void move_page_down(AppState *app, int selecting)
         --count;
     }
 
-    count = page_step(app);
+    count = page_step();
     while (count > 0) {
         next = app->cursor_line_next;
         if (next == app->cursor_pos || next >= doc_length(app)) {
@@ -894,7 +891,6 @@ void editor_init(AppState *app)
     app->highlighting_enabled = 1;
     app->wrapping_enabled = 0;
     app->dark_theme = 0;
-    app->graphics_mode = 0;
 }
 
 static void toggle_highlighting(AppState *app)

@@ -2,7 +2,6 @@
 
 #include "dialog.h"
 #include "filedlg.h"
-#include "screen.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -41,15 +40,6 @@ static int load_path(AppState *app, const char *filename)
     return 1;
 }
 
-static void prepare_dialog_screen(AppState *app)
-{
-    if (app->graphics_mode) {
-        app->graphics_mode = 0;
-        screen_set_mode_80x25();
-        screen_redraw(app);
-    }
-}
-
 void file_load(AppState *app)
 {
     if (!load_path(app, app->filename)) {
@@ -63,7 +53,6 @@ void file_open_dialog(AppState *app)
 {
     int choice;
 
-    prepare_dialog_screen(app);
     if (app->dirty) {
         choice = dialog_choose_three("Unsaved Changes",
                                      "Save changes before loading another file?",
@@ -93,7 +82,6 @@ void file_open_dialog(AppState *app)
 
 int file_save_dialog(AppState *app)
 {
-    prepare_dialog_screen(app);
     if (!file_dialog_run(FILE_DIALOG_SAVE, app->filename,
                          selected_path, sizeof(selected_path))) {
         app->screen_dirty = 1;
@@ -125,7 +113,6 @@ int file_request_exit(AppState *app)
         return 1;
     }
 
-    prepare_dialog_screen(app);
     choice = dialog_choose_three("Unsaved Changes",
                                  "Save changes before exiting?",
                                  "  Save", "  Exit", " Cancel");

@@ -7,7 +7,7 @@
 - Target 286-class machines, with a real 386SX 16 MHz, 4 MB laptop as an important performance reference.
 - Implement in C with a DOS-capable 16-bit compiler.
 - Prioritize high editing performance and predictable memory use.
-- Explore richer Markdown display modes, including custom VGA font rendering, without making graphics mode a prerequisite for a usable editor.
+- Keep the active implementation focused on a fast, usable text-mode editor.
 
 ## Current Project State
 
@@ -16,8 +16,7 @@ The current implementation is a working text-mode prototype built with Open Watc
 Implemented now:
 
 - 80x25 text-mode UI.
-- Retained but paused VGA graphics rendering code with no user-facing shortcut.
-- Direct writes to VGA text memory at `B800:0000` for editor rendering.
+- Direct writes to color text video memory at `B800:0000` for editor rendering.
 - BIOS calls only for setting video mode and cursor position.
 - Top toolbar with formatting help.
 - Bottom status bar with filename, dirty marker, file commands, and status message.
@@ -45,9 +44,8 @@ Implemented now:
 - Ctrl+T switches between the original light theme and a dark text-surface theme.
   Both themes apply whether Markdown highlighting is enabled or disabled.
 - Ctrl+H opens a scrollable generic-dialog help view containing all shortcuts.
-- Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree without a user-facing shortcut and is not part of the active product direction.
-- The retained graphics mode uses VGA mode 12h, 640x480, 16 colors, with a direct planar glyph blitter as an 80x40 fixed character grid using 8x12 cells.
-- The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
+- No graphics-mode renderer or graphics-mode application state remains in the
+  implementation. Any replacement will be designed separately before code is added.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - Frame-based keyboard input: after each action and redraw, pending BIOS keyboard events are discarded so typematic repeats or keys entered during a slow operation are not replayed as a backlog.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
@@ -78,7 +76,7 @@ Current key bindings:
 
 ## Platform Baseline
 
-The practical baseline should be MS-DOS 5.0, 286 CPU, VGA preferred, and conventional memory only for the first implementation. DOS 5 is a good target because it is common on late 286/386 systems and avoids spending early design effort on very old DOS behavior.
+The practical baseline should be MS-DOS 5.0, 286 CPU, color text display, and conventional memory only for the first implementation. DOS 5 is a good target because it is common on late 286/386 systems and avoids spending early design effort on very old DOS behavior.
 
 Older DOS support may be possible if the code avoids newer APIs. Treat DOS 3.3+ compatibility as a later audit, not a primary design constraint.
 
@@ -100,9 +98,9 @@ The code should avoid compiler-specific features in core modules. Isolate compil
 | Secondary compiler | Borland C/Turbo C later | Useful compatibility check, but should not drive v1. |
 | Memory model | Large model first | Simpler access to code/data beyond one 64 KB segment. |
 | Runtime allocation | Few long-lived arenas plus explicit scratch buffers | Reduces heap fragmentation and makes failures easier to handle. |
-| Initial video requirement | Color text mode, VGA enhanced when present | Useful on broad hardware while allowing VGA-specific features. |
+| Initial video requirement | 80x25 color text mode | Useful on broad hardware and matches the implemented renderer. |
 
-Large model is the pragmatic first choice because the editor will quickly exceed tiny/small-model comfort if it has file buffers, line indexes, undo data, Markdown state, and multiple renderers. The cost is larger pointers and slower far data access. To control that cost, hot structures should use compact indexes and offsets instead of storing far pointers everywhere.
+Large model is the pragmatic first choice because the editor will quickly exceed tiny/small-model comfort if it has file buffers, line indexes, undo data, Markdown state, and rendering caches. The cost is larger pointers and slower far data access. To control that cost, hot structures should use compact indexes and offsets instead of storing far pointers everywhere.
 
 Useful internal conventions:
 
@@ -174,26 +172,9 @@ The practical large-file limit should be DOS file capacity and available scratch
 
 ## Display Strategy
 
-The editor should have multiple display backends behind a common rendering interface.
-
-Recommended order:
-
-1. 80x25 text mode editor as a bootstrap and fallback.
-2. 80x43/80x50 VGA text mode as an alternate fast/dense mode.
-3. VGA text mode with custom font as a lower-cost visual experiment.
-4. Separate page-style preview after the editor is usable.
-5. Parked VGA 640x480 16-color graphics-text editor, retained only as an experimental toggle for now.
-
-The important design rule is that editing should remain line-oriented and fast. Active work should focus on making the text-mode editor useful before returning to pixel-rendered graphics work.
-
-### Backend 1: Text Mode
-
-This is the baseline editing surface.
-
-Likely modes:
-
-- 80x25 color text mode
-- 80x43 or 80x50 on EGA/VGA
+The only implemented display backend is the 80x25 color text-mode editor. It
+writes complete cells and row buffers directly to `B800:0000`; BIOS video calls
+are limited to selecting mode 03h and positioning the hardware cursor.
 
 Advantages:
 
@@ -211,108 +192,11 @@ Markdown support in this backend should focus on syntax styling:
 - Blockquotes and list markers styled
 - Status bar and command line kept simple
 
-### Backend 2: VGA Text Mode With Custom Font
-
-This is likely the most useful enhanced mode.
-
-Ideas:
-
-- Load a custom 8x8, 8x14, or 8x16 font into VGA text mode.
-- Use 80x50 for dense editing on VGA systems.
-- Use color attributes for Markdown structure.
-
-This gives a distinctive look while preserving text-mode speed.
-
-### Backend 3: VGA Graphics-Text Editor
-
-Development of this backend is abandoned for now. The code remains in the tree
-so the experiment is not lost, but it has no user-facing shortcut and is not
-part of the active UI or near-term roadmap.
-
-Likely mode:
-
-- VGA mode 12h, 640x480, 16 colors
-
-The editor still operates on a scrollable text viewport, but the application draws all glyphs, Markdown styling, cursor, selection, and UI chrome as pixels. This is not a DOS feature and not a text/graphics hybrid mode. It is ordinary VGA graphics mode used as an editor surface.
-
-Expected Markdown rendering:
-
-- Headings use larger or bolder bitmap strikes.
-- Bold, italic, and code use alternate bitmap strikes.
-- Underline and link styling are drawn manually.
-- Lists can use custom bullets or markers.
-- Blockquotes can use a left rule.
-- Code blocks can use a distinct background or border.
-
-Performance rules:
-
-- Keep the editing surface row/line based.
-- Redraw dirty lines and damaged rectangles, not the whole screen.
-- Cache parsed style spans for visible and nearby lines.
-- Cache glyph runs after line wrapping.
-- Avoid proportional page layout while typing.
-- Use a fixed line grid first; add variable line heights only after measuring.
-
-Do not invest more product work here until the text-mode editor has matured. If this backend is resumed later, it should get a bundled bitmap font and a cleaner rendering abstraction before additional WYSIWYG behavior.
-
-### Backend 4: VGA Graphics Preview
-
-This should be an optional preview backend, not the first editing surface.
-
-Candidate modes:
-
-- VGA mode 13h, 320x200, 256 colors
-- VGA 640x480, 16 colors, planar
-
-Mode 13h is simple and fast to address, but low resolution. The 640x480 planar mode has better text potential but more complex drawing and fewer colors.
-
-Mode tradeoffs:
-
-| Mode | Resolution | Colors | Fit for editor | Fit for preview |
-| --- | ---: | ---: | --- | --- |
-| Text 80x25 | 80x25 cells | 16 attrs | Excellent | Basic styling only |
-| Text 80x43/50 | 80x43/50 cells | 16 attrs | Excellent | Better density |
-| Mode 13h | 320x200 | 256 | Poor for long text | Good for experiments |
-| VGA 640x480 planar | 640x480 | 16 | Possible but complex | Best classic VGA preview candidate |
-
-For the smooth-font idea, 640x480 planar is more attractive visually, but mode 13h is much simpler for a first graphics renderer. A good sequence is: implement a mode 13h renderer to prove the backend and font cache, then decide whether planar 640x480 is worth the extra complexity.
-
-For 286/386SX performance, avoid full-screen relayout and redraw on every keystroke. Prefer a separate preview command first, then consider live split preview later.
-
-Font rendering should use precomputed bitmap glyphs first. Smooth or anti-aliased fonts should be explored only with strong caching:
-
-- Single font face.
-- Integer-only metrics.
-- Pre-rendered glyph bitmaps.
-- Line layout cache.
-- Dirty line or dirty rectangle redraw.
-- No floating point.
-
-### Word-Like Pure DOS Font Rendering Target
-
-Windows 3.1-era applications such as Word for Windows 2.x show that good proportional document text is possible on 386-class hardware in 640x480 16-color VGA. The practical target for this project is not a full Windows GDI or TrueType clone. It is a pure-DOS renderer that borrows the important visual and performance ideas:
-
-- Use VGA mode 12h, 640x480, 16 colors, for graphical preview experiments.
-- Use one carefully chosen font family rather than arbitrary installed fonts.
-- Generate bitmap font strikes offline from a TrueType, BDF, or other source font.
-- Include only the sizes and styles needed by the editor: body, bold, heading, and monospace/code.
-- Keep glyphs as compact 1-bit masks first.
-- Add pseudo-bold, underline, or alternate strikes before attempting runtime outline scaling.
-- Use proportional advances and integer kerning pairs only if they visibly help.
-- Cache laid-out Markdown lines as glyph runs.
-- Cache rendered line bitmaps or dirty rectangles when memory allows.
-- Optimize planar VGA blits by drawing byte-aligned spans where possible.
-
-At 640x480, high-quality 1-bit glyphs can look much better than text mode even without anti-aliasing. The quality comes from resolution, proportional spacing, good glyph design, and consistent layout. Anti-aliasing in 16-color planar VGA is possible but should be treated as a later experiment because it increases memory traffic and complicates color choices.
-
-Suggested font path:
-
-1. Start with offline-generated 1-bit bitmap strikes.
-2. Add proportional layout and line wrapping.
-3. Add style variants as separate bitmap strikes.
-4. Add a rendered-line cache.
-5. Profile on the 386SX laptop.
-6. Only then consider grayscale/anti-aliased glyphs using a small foreground/background palette ramp.
+There is intentionally no graphics-mode backend, graphics-mode state, mode
+switching path, pixel blitter, or graphics-specific Markdown layout in the
+current architecture. Requirements and interfaces for a replacement renderer
+will be established in a separate design pass rather than inherited from the
+removed experiment.
 
 ## Editor Core
 
@@ -337,7 +221,7 @@ src/
   help.c      Scrollable keyboard-shortcut help dialog.
   help.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
-              Maps Markdown style classes to text and graphics attributes.
+              Maps Markdown style classes to text-mode attributes.
   screen.h
 ```
 
@@ -446,7 +330,8 @@ Markdown should be parsed incrementally enough for editing:
 - Re-scan nearby lines when block state can change.
 - Cache block type and style spans per visible line.
 
-The first implementation can treat Markdown as syntax-aware styling. A later preview backend can use a block model.
+The current implementation treats Markdown as syntax-aware styling and does not
+build a document layout model.
 
 ## Performance Rules
 
@@ -463,51 +348,6 @@ The target machine makes these rules important:
 
 Text mode rendering should use direct video memory writes when available. BIOS output routines are useful as a compatibility fallback but should not be the normal redraw path.
 
-Graphics mode rendering should start with:
-
-- Full preview render on command.
-- Cached laid-out lines.
-- Incremental scroll.
-- Optional manual refresh while editing.
-
-Live graphical preview should be treated as an optimization goal, not a requirement for v1.
-
-## Rendering Interface
-
-Use a narrow rendering interface so editor code does not know whether it is drawing to text memory, a custom VGA text font, or a graphics framebuffer.
-
-Sketch:
-
-```c
-typedef enum {
-    STYLE_NORMAL,
-    STYLE_HEADING,
-    STYLE_EMPHASIS,
-    STYLE_CODE,
-    STYLE_QUOTE,
-    STYLE_STATUS
-} Style;
-
-typedef struct {
-    unsigned cols;
-    unsigned rows;
-    int color;
-    int graphics;
-} RenderInfo;
-
-void render_init(void);
-void render_shutdown(void);
-RenderInfo render_info(void);
-void render_clear(void);
-void render_put_span(unsigned row, unsigned col,
-                     const char *text, unsigned len,
-                     Style style);
-void render_present(void);
-void render_set_cursor(unsigned row, unsigned col, int visible);
-```
-
-That API is intentionally cell-oriented for the first editor. A graphics preview backend can expose a separate block-rendering path later instead of forcing pixel concepts into the editing core too early.
-
 ## Milestones
 
 1. Project skeleton and build system for 16-bit DOS C.
@@ -516,19 +356,15 @@ That API is intentionally cell-oriented for the first editor. A graphics preview
 4. Cursor movement, scrolling, page up/down, home/end.
 5. Gap buffer and line index.
 6. Markdown syntax styling in 80x25 text mode.
-7. 80x43/80x50 VGA text support.
-8. Custom VGA text font loading.
-9. Save and Load dialogs. (implemented)
-10. Search and basic command prompt.
-11. Bounded Undo/Redo.
-12. Text-mode split view or preview mode.
-13. Optional revisit of the parked VGA graphics experiment.
-14. Font renderer profiling and optimization.
-15. Real hardware performance pass.
+7. Save and Load dialogs. (implemented)
+8. Search and basic command prompt.
+9. Bounded Undo/Redo.
+10. Text-mode split view or preview mode.
+11. Real hardware performance pass.
 
 ## First Prototype
 
-The current prototype answers one question: can the text-mode UI, input loop, direct video-memory rendering, file I/O, selection, and Markdown toggles work under DOSBox-X before moving to richer rendering?
+The current prototype answers one question: can the text-mode UI, input loop, direct video-memory rendering, file I/O, selection, and Markdown toggles work under DOSBox-X as a useful editor?
 
 Implemented scope:
 
@@ -549,7 +385,7 @@ Implemented scope:
 - Exit with Esc, guarded by Save/Exit/Cancel when changes are unsaved.
 - Show filename, dirty marker, file commands, and status message in the bottom bar.
 - Show formatting commands in the top bar.
-- Use direct VGA text-memory writes for editor rendering.
+- Use direct color text-memory writes for editor rendering.
 - Redraw by cursor line for simple edits, with full redraw available as a fallback.
 - Toggle Markdown syntax markers for H1/H2/H3, list, bold, and italic.
 
@@ -557,7 +393,7 @@ Still out of scope:
 
 - Mouse support.
 - Split panes.
-- Graphics preview.
+- Non-text display modes.
 - Proportional fonts.
 - Full CommonMark behavior.
 - Multiple open files.
@@ -677,7 +513,6 @@ Real hardware test checklist:
 - Startup and exit restore text mode.
 - Keyboard handling matches the laptop keyboard.
 - 80x25 text backend is instant.
-- VGA mode 12h enters and exits reliably.
 - Dirty-line redraw feels immediate while typing.
 - Scrolling does not visibly tear or stall.
 - Memory failure paths are controlled.
@@ -691,25 +526,21 @@ The mounted DOSBox-X environment is the normal development target; real hardware
 | Far pointer overhead in large model | Slow hot paths | Store offsets/indexes in core structures and keep visible-line scratch data compact. |
 | Heap fragmentation | Unstable behavior after editing | Prefer arenas and bounded buffers over many small allocations. |
 | Markdown reparsing cost | Typing latency | Re-scan visible and nearby affected lines first; defer deeper block parsing. |
-| Graphics preview cost | Slow or distracting UI | Keep graphics preview separate and manually refreshed until measured. |
-| VGA custom font portability | Hardware-specific bugs | Keep standard text mode backend as default and fallback. |
 | File size pressure | Memory exhaustion | Publish clear v1 file-size limits and handle failures gracefully. |
 | Compiler lock-in | Portability pain | Keep compiler-specific code inside `platform/` and build scripts. |
 
 ## Open Decisions
 
-- Whether to keep text mode as a fallback only or continue improving it as a primary mode.
+- Which text-mode editing improvements should take priority.
 - Whether the next buffer should be a gap buffer or piece table.
-- Whether Markdown preview should be separate-screen, split-screen, or integrated into the graphics-text editor.
 - Whether mouse support matters.
 - Whether files larger than conventional memory should be considered in the initial design.
-- Whether 640x480 16-color graphics-text should use fixed line height first or support variable heading heights early.
 
 ## Recommended Initial Direction
 
-Start with a fast text-mode editor and a rendering abstraction. Build enough editor core to be useful before returning to graphics mode. VGA text enhancements, including a custom font, are now the preferred visual path.
-
-This path gives a usable DOS Markdown editor early and keeps the custom VGA renderer as a parked experiment rather than the main product bet.
+Continue improving the fast text-mode editor and its editor core. Treat any
+non-text renderer as a new design effort with its own requirements instead of
+preserving assumptions from the removed experiment.
 
 ## Current Working Defaults
 
@@ -721,8 +552,5 @@ Until proven otherwise, use these defaults for implementation:
 - 286 instruction compatibility.
 - 8-bit ASCII/DOS OEM code page text; no UTF-8 support.
 - 80x25 text mode as the current implemented mode.
-- VGA mode 12h graphics-text retained as hidden experimental code only.
-- VGA 80x50 optional fast/dense text mode.
 - Disk-backed 4 KB document pages with an eight-page conventional-memory cache.
 - Bounded-state Markdown syntax highlighting without a full-document AST.
-- Separate page-style preview after the rich editor is usable.
