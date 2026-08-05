@@ -1,9 +1,9 @@
 # MD-DOS Font Pack Generator
 
 `fontpack` rasterizes the pinned Go 2.010 TrueType family into the
-`assets/MDFONT.DAT` resource used by the future mode-12h Markdown Preview.
-FreeType is a host build dependency only; the DOS executable will read the
-generated monochrome bitmaps and does not parse TrueType fonts.
+`assets/MDFONT.DAT` resource used by the mode-12h Markdown Preview. FreeType is
+a host build dependency only; the DOS executable reads the generated
+monochrome bitmaps through `src/fontpack.c` and does not parse TrueType fonts.
 
 On macOS with Homebrew:
 
@@ -76,6 +76,7 @@ glyph record contains:
 | 6 | 1 | Horizontal advance |
 | 7 | 1 | Bytes per bitmap row |
 
-Faces are deliberately independent and smaller than 64 KB. A 16-bit DOS
-loader can seek to and allocate them separately even though the complete pack
-is larger than one segment.
+Faces are deliberately independent and smaller than 64 KB. The 16-bit DOS
+loader seeks to and allocates them separately even though the complete pack is
+larger than one segment. `tests/fontpack_loader_test.c` exercises the same
+loader as a portable C89 host test.

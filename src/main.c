@@ -1,6 +1,7 @@
 #include "app.h"
 #include "editor.h"
 #include "fileio.h"
+#include "preview.h"
 #include "screen.h"
 
 #include <conio.h>
@@ -48,6 +49,7 @@ int main(int argc, char **argv)
     int scan;
 
     screen_set_mode_80x25();
+    preview_set_program_path(argc > 0 ? argv[0] : NULL);
     editor_init(&app);
     document_active = 1;
     atexit(cleanup_document);

@@ -44,12 +44,12 @@ Implemented now:
 - Ctrl+T switches between the original light theme and a dark text-surface theme.
   Both themes apply whether Markdown highlighting is enabled or disabled.
 - Ctrl+H opens a scrollable generic-dialog help view containing all shortcuts.
-- No graphics-mode renderer or graphics-mode application state remains in the
-  DOS application.
-- The font foundation for a future read-only Markdown Preview is implemented:
-  pinned Go 2.010 TrueType sources, a host-side FreeType rasterizer, a validated
-  11-face CP437 bitmap pack, and a 640x480 typography specimen. No graphics
-  backend, Preview controller, or Preview layout engine is implemented yet.
+- F5 enters a synchronous, read-only VGA Preview foundation and always returns
+  to a full text-mode redraw without changing the editor cursor or viewport.
+- The Preview foundation includes pinned Go 2.010 TrueType sources, a host-side
+  FreeType rasterizer, a validated 11-face CP437 bitmap pack, a defensive DOS
+  loader, direct planar mode-12h primitives, and two typography/CP437 diagnostic
+  pages. It does not parse or lay out the current Markdown document yet.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - Frame-based keyboard input: after each action and redraw, pending BIOS keyboard events are discarded so typematic repeats or keys entered during a slow operation are not replayed as a backlog.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
@@ -63,6 +63,7 @@ Current key bindings:
 | F2 | Toggle H2 on current/selected line(s) |
 | F3 | Toggle H3 on current/selected line(s) |
 | F4 | Toggle list marker on current/selected line(s) |
+| F5 | Open the read-only VGA Preview foundation; F5 or Esc returns |
 | Ctrl+B | Toggle bold markers around selection or insert bold markers at cursor |
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
 | Ctrl+L | Open the file browser, with Save/Load/Cancel when dirty |
@@ -103,7 +104,7 @@ The code should avoid compiler-specific features in core modules. Isolate compil
 | Memory model | Large model first | Simpler access to code/data beyond one 64 KB segment. |
 | Runtime allocation | Few long-lived arenas plus explicit scratch buffers | Reduces heap fragmentation and makes failures easier to handle. |
 | Initial video requirement | 80x25 color text mode | Useful on broad hardware and matches the implemented renderer. |
-| Planned Preview video | VGA mode 12h, 640x480x16 | Standard VGA resolution is sufficient for readable proportional type. |
+| Preview video | VGA mode 12h, 640x480x16 | Implemented baseline for readable proportional type. |
 
 Large model is the pragmatic first choice because the editor will quickly exceed tiny/small-model comfort if it has file buffers, line indexes, undo data, Markdown state, and rendering caches. The cost is larger pointers and slower far data access. To control that cost, hot structures should use compact indexes and offsets instead of storing far pointers everywhere.
 
@@ -144,10 +145,10 @@ Current large-file budget:
 
 The generated Preview font pack is 89,010 bytes on disk. Its eleven face
 blocks range from about 4.6 KB to 14 KB, and each block is independently below
-the 64 KB large-model object limit. The future Preview loader will seek to and
-allocate faces separately when Preview starts, then release them when returning
-to the editor. Normal text-mode editing therefore pays no resident font-memory
-cost.
+the 64 KB large-model object limit. The implemented Preview loader seeks to and
+allocates faces separately when Preview starts, then releases them when
+returning to the editor. Normal text-mode editing therefore pays no resident
+font-memory cost.
 
 The scratch-page chain is doubly linked. Forward and backward navigation start
 from the most recently located page, so nearby cursor movement does not restart
@@ -184,9 +185,9 @@ The practical large-file limit should be DOS file capacity and available scratch
 
 ## Display Strategy
 
-The only implemented display backend is the 80x25 color text-mode editor. It
-writes complete cells and row buffers directly to `B800:0000`; BIOS video calls
-are limited to selecting mode 03h and positioning the hardware cursor.
+The primary display backend is the 80x25 color text-mode editor. It writes
+complete cells and row buffers directly to `B800:0000`; BIOS video calls are
+limited to selecting mode 03h and positioning the hardware cursor.
 
 Advantages:
 
@@ -204,40 +205,41 @@ Markdown support in this backend should focus on syntax styling:
 - Blockquotes and list markers styled
 - Status bar and command line kept simple
 
-There is currently no graphics-mode backend, graphics-mode state, mode
-switching path, pixel blitter, or graphics-specific Markdown layout in the DOS
-application. A replacement has now been scoped as a separate read-only Preview,
-and its decisions are recorded below rather than inherited from the removed
-experiment.
+The separate read-only Preview now has a small mode-12h graphics backend, modal
+controller, external font loader, and diagnostic pages. It intentionally has
+no persistent graphics flag in `AppState`. The semantic Markdown stream and
+graphics-specific page layout remain to be implemented.
 
-## Planned Markdown Preview
+## Markdown Preview
 
-Preview will be a synchronous modal operation entered from the text editor. It
-will render the current document, including unsaved changes, but it will not
-allow editing. The controller will own its graphics state locally:
+Preview is a synchronous modal operation entered from the text editor with F5.
+The current diagnostic milestone does not consume the document yet. The next
+layout phase will render the current document, including unsaved changes, but
+will not allow editing. The controller owns its graphics state locally:
 
 ```text
-mode 03h editor -> preview_run(document) -> mode 12h read-only loop
+mode 03h editor -> preview_run() -> mode 12h read-only loop
                 <- restore mode 03h and redraw editor <-
 ```
 
-This design deliberately avoids a persistent graphics flag and graphics-mode
-branches throughout the editor. Preview has its own reading position; entering
-and leaving it does not alter the editor cursor or viewport. Page navigation is
-the initial interaction model. Smooth pixel scrolling is not required for the
-first version.
+This design avoids a persistent graphics flag and graphics-mode branches
+throughout the editor. The current two diagnostic pages use Left/Right,
+PgUp/PgDn, Home/End, F5, and Esc. Preview will retain its own reading position
+when document layout is added; entering and leaving it does not alter the
+editor cursor or viewport. Smooth pixel scrolling is not required initially.
 
 ### VGA Backend
 
 - BIOS mode 12h provides the required 640x480, 16-color baseline.
 - BIOS selects the mode, but rendering writes directly to planar video memory
   at `A000:0000`.
-- The primitive surface should remain small: rectangle fill, horizontal rule,
-  clipping, and transparent one-bit glyph-mask blitting.
+- The implemented primitive surface is deliberately small: screen clear,
+  clipped rectangle fill, horizontal rule, and transparent one-bit glyph-mask
+  blitting.
 - Glyphs are processed a scanline at a time. There is no per-pixel BIOS output.
 - No 153,600-byte conventional-memory framebuffer is allocated. Direct drawing
   or a small band buffer keeps memory bounded.
-- Whole-page redraw on navigation is acceptable initially. Optimization must
+- The diagnostic pages redraw as a whole on navigation. Optimization must
   be driven by measurements on the 16 MHz 386SX and the constrained 286 DOSBox-X
   profile.
 - VESA modes may become an optional later backend, but are not a requirement.
@@ -269,11 +271,14 @@ The committed `assets/MDFONT.DAT` contains:
 | H1 | `H1B28`, `H1X28` | 28 px |
 
 The pack has a versioned little-endian header and directory. Each face is a
-separate sub-64-KB block so a future 16-bit loader never needs a huge object.
-The exact format and regeneration procedure are documented in
+separate sub-64-KB block, so the implemented 16-bit loader never needs a huge
+object. It validates file size, directory extents, duplicate tags, face
+headers, metrics, record sizes, and glyph bitmap bounds before exposing any
+face. The exact format and regeneration procedure are documented in
 `tools/fontpack/README.md`. Normal DOS builds use the checked-in pack and do
-not require FreeType. `scripts/sync-to-mount.sh` copies it to
-`C:\MDFONT.DAT` and copies the font terms to `C:\GOFONT.TXT`.
+not require FreeType. `scripts/sync-to-mount.sh` copies the pack and license to
+both `C:\` and `C:\BUILD`; Preview first resolves the resource beside the
+executable and then tries the working directory.
 
 ### Markdown Layout
 
@@ -312,11 +317,17 @@ src/
   editor.h
   fileio.c    Document load/save workflows and dialog integration.
   fileio.h
+  fontpack.c  Validating DOS loader for versioned bitmap face blocks.
+  fontpack.h
   help.c      Scrollable keyboard-shortcut help dialog.
   help.h
+  preview.c   Modal read-only Preview controller and diagnostic pages.
+  preview.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
               Maps Markdown style classes to text-mode attributes.
   screen.h
+  vga12.c     Mode-12h detection, planar drawing, clipping, glyph-mask blitting.
+  vga12.h
 
 assets/
   MDFONT.DAT Generated Preview bitmap family; checked in for DOS builds.
@@ -462,7 +473,8 @@ Text mode rendering should use direct video memory writes when available. BIOS o
 7. Save and Load dialogs. (implemented)
 8. Search and basic command prompt.
 9. Bounded Undo/Redo.
-10. Text-mode split view or preview mode.
+10. Read-only mode-12h Preview. (font loader/backend diagnostics implemented;
+    Markdown semantics and pagination pending)
 11. Real hardware performance pass.
 
 ## First Prototype
@@ -485,6 +497,8 @@ Implemented scope:
   scrolling and edge indicators while wrapping is off.
 - Switch between light and dark text themes with Ctrl+T.
 - Show the complete keyboard help dialog with Ctrl+H.
+- Open the read-only VGA typography/CP437 Preview foundation with F5 and return
+  without changing document or editor navigation state.
 - Exit with Esc, guarded by Save/Exit/Cancel when changes are unsaved.
 - Show filename, dirty marker, file commands, and status message in the bottom bar.
 - Show formatting commands in the top bar.
@@ -654,6 +668,6 @@ Until proven otherwise, use these defaults for implementation:
 - MS-DOS 5.0 target.
 - 286 instruction compatibility.
 - 8-bit ASCII/DOS OEM code page text; no UTF-8 support.
-- 80x25 text mode as the current implemented mode.
+- 80x25 text mode for editing; VGA mode 12h for the modal read-only Preview.
 - Disk-backed 4 KB document pages with an eight-page conventional-memory cache.
 - Bounded-state Markdown syntax highlighting without a full-document AST.

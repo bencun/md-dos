@@ -41,7 +41,9 @@ cp -R "$src_dir/." "$dest_dir/"
 cp "$sample_dir/TEST.MD" "$dest_dir/TEST.MD"
 cp "$sample_dir/TEST.MD" "$sample_dest/TEST.MD"
 cp "$asset_dir/MDFONT.DAT" "$sample_dest/MDFONT.DAT"
+cp "$asset_dir/MDFONT.DAT" "$build_dir/MDFONT.DAT"
 cp "$go_font_dir/LICENSE.txt" "$sample_dest/GOFONT.TXT"
+cp "$go_font_dir/LICENSE.txt" "$build_dir/GOFONT.TXT"
 
 awk 'BEGIN {
   for (i = 0; i < 4096; ++i) {
@@ -79,5 +81,7 @@ echo "  $sample_dest/TEST.MD"
 echo "Copied preview font resources to:"
 echo "  $sample_dest/MDFONT.DAT"
 echo "  $sample_dest/GOFONT.TXT"
+echo "  $build_dir/MDFONT.DAT"
+echo "  $build_dir/GOFONT.TXT"
 echo "Generated large-file test samples under:"
 echo "  $sample_dest"

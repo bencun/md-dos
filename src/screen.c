@@ -781,7 +781,7 @@ static void draw_toolbar(const AppState *app)
 
     fill_row(TOOLBAR_ROW, attr);
     draw_padded(TOOLBAR_ROW, 1,
-                " F1 H1 | F2 H2 | F3 H3 | F4 List | ^B Bold | ^I Italic | ^H Help ",
+                " F1 H1 | F2 H2 | F3 H3 | F4 List | F5 Preview | ^B Bold | ^I Italic ",
                 SCREEN_COLS, attr);
 }
 
