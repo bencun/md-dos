@@ -990,6 +990,74 @@ static void draw_editor_line_at_row(const AppState *app, int row)
     draw_text_line(app, pos, row, &state);
 }
 
+static int ranges_intersect(unsigned a_start,
+                            unsigned a_end,
+                            unsigned b_start,
+                            unsigned b_end)
+{
+    if (a_end < a_start) {
+        a_end = a_start;
+    }
+    if (b_end < b_start) {
+        b_end = b_start;
+    }
+
+    return a_start <= b_end && b_start <= a_end;
+}
+
+static void draw_text_dirty_range(const AppState *app)
+{
+    unsigned pos = app->view_top;
+    unsigned line_start;
+    unsigned line_end;
+    MarkdownState state;
+    int row;
+    int status_row = status_row_for_app(app);
+
+    compute_inline_state_at(app, app->view_top, &state);
+
+    for (row = EDIT_TOP_ROW; row < status_row; ++row) {
+        line_start = pos;
+        line_end = next_line_start(app, pos);
+
+        if (ranges_intersect(line_start, line_end, app->dirty_start, app->dirty_end)) {
+            draw_text_line(app, pos, row, &state);
+        } else {
+            advance_state_over_line(app, pos, &state);
+        }
+
+        pos = line_end;
+    }
+}
+
+static void draw_graphics_dirty_range(const AppState *app)
+{
+    unsigned pos = app->view_top;
+    unsigned line_start;
+    unsigned line_end;
+    MarkdownState state;
+    int row = EDIT_TOP_ROW;
+    int height;
+    int status_row = status_row_for_app(app);
+
+    compute_inline_state_at(app, app->view_top, &state);
+
+    while (row < status_row) {
+        line_start = pos;
+        line_end = next_line_start(app, pos);
+        height = graphics_line_height_at(app, pos);
+
+        if (ranges_intersect(line_start, line_end, app->dirty_start, app->dirty_end)) {
+            draw_graphics_text_line(app, pos, row, &state);
+        } else {
+            advance_state_over_line(app, pos, &state);
+        }
+
+        pos = line_end;
+        row += height;
+    }
+}
+
 static int graphics_cursor_col_from_line(const AppState *app)
 {
     char line[SCREEN_COLS];
@@ -1169,6 +1237,8 @@ void screen_redraw(AppState *app)
     app->screen_dirty = 0;
     app->line_dirty = 0;
     app->status_dirty = 0;
+    app->dirty_start = 0;
+    app->dirty_end = 0;
 }
 
 void screen_redraw_cursor_line(AppState *app)
@@ -1189,6 +1259,29 @@ void screen_redraw_cursor_line(AppState *app)
 
     screen_place_cursor(app);
     app->line_dirty = 0;
+    app->dirty_start = 0;
+    app->dirty_end = 0;
+}
+
+void screen_redraw_dirty_range(AppState *app)
+{
+    apply_display_mode(app);
+    screen_ensure_cursor_visible(app);
+
+    if (app->dirty_start <= app->dirty_end) {
+        if (graphics_active) {
+            draw_graphics_dirty_range(app);
+        } else {
+            draw_text_dirty_range(app);
+        }
+    } else {
+        draw_editor(app);
+    }
+
+    screen_place_cursor(app);
+    app->line_dirty = 0;
+    app->dirty_start = 0;
+    app->dirty_end = 0;
 }
 
 void screen_redraw_status(AppState *app)

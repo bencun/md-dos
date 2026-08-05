@@ -18,6 +18,8 @@ typedef struct AppState {
     unsigned cursor_pos;
     unsigned sel_anchor;
     unsigned view_top;
+    unsigned dirty_start;
+    unsigned dirty_end;
     int running;
     int dirty;
     int screen_dirty;

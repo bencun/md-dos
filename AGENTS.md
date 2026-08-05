@@ -1,5 +1,7 @@
 # Agent Instructions
 
+The application is an MS-DOS Markdown Editor app built using C and Open Watcom. Built and tested in DOSBOX-X.
+
 ## Build And Run
 
 - Use `./scripts/build.sh` to build the project after code changes. Always execute with approval/escalation flow. It won't run with sandboxing.

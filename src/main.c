@@ -39,7 +39,7 @@ int main(void)
         if (app.screen_dirty || viewport_changed) {
             screen_redraw(&app);
         } else if (app.line_dirty) {
-            screen_redraw_cursor_line(&app);
+            screen_redraw_dirty_range(&app);
             if (app.status_dirty) {
                 screen_redraw_status(&app);
             }

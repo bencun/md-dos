@@ -32,7 +32,7 @@ Implemented now:
 - Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree and can still be toggled with Ctrl+M, but it is not part of the active product direction and should not be advertised in the UI.
 - The retained graphics mode uses VGA mode 12h, 640x480, 16 colors, with a direct planar glyph blitter as an 80x40 fixed character grid using 8x12 cells.
 - The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
-- Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
+- Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 
 Current key bindings:
