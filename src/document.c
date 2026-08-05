@@ -19,6 +19,8 @@ typedef struct PageLoc {
 
 static DocumentPage write_page;
 static unsigned char io_buf[DOC_PAGE_SIZE];
+static char save_tmp_name[128];
+static char save_backup_name[128];
 static unsigned long revision_clock = 0;
 
 static void bump_revision(Document *doc)
@@ -31,19 +33,70 @@ static long page_file_offset(DocPageId id)
     return DOC_HEADER_SIZE + ((long)id * (long)sizeof(DocumentPage));
 }
 
-static void make_scratch_name(Document *doc)
+static unsigned directory_prefix_len(const char *path)
+{
+    const char *p;
+    unsigned prefix = 0;
+
+    if (path == NULL) {
+        return 0;
+    }
+    for (p = path; *p != '\0'; ++p) {
+        if (*p == '\\' || *p == '/') {
+            prefix = (unsigned)(p - path) + 1;
+        }
+    }
+    if (prefix == 0 && path[0] != '\0' && path[1] == ':') {
+        prefix = 2;
+    }
+    return prefix;
+}
+
+static int make_near_name(char *output, unsigned output_cap,
+                          const char *near_path, const char *prefix,
+                          unsigned number, const char *extension)
+{
+    unsigned path_len = directory_prefix_len(near_path);
+
+    if (path_len + strlen(prefix) + strlen(extension) + 5 >= output_cap) {
+        return 0;
+    }
+    if (path_len > 0) {
+        memcpy(output, near_path, path_len);
+    }
+    sprintf(output + path_len, "%s%03u.%s", prefix, number, extension);
+    return 1;
+}
+
+static int path_exists(const char *path)
+{
+    struct find_t found;
+    unsigned result;
+
+    result = _dos_findfirst(path,
+                            _A_NORMAL | _A_RDONLY | _A_HIDDEN |
+                            _A_SYSTEM | _A_SUBDIR | _A_ARCH,
+                            &found);
+    if (result != 0) {
+        return 0;
+    }
+    _dos_findclose(&found);
+    return 1;
+}
+
+static void make_scratch_name(Document *doc, const char *near_path)
 {
     unsigned i;
 
     for (i = 0; i < 1000; ++i) {
-        sprintf(doc->scratch_name, "MDD%03u.TMP", i);
-        doc->scratch = fopen(doc->scratch_name, "rb");
-        if (doc->scratch == NULL) {
+        if (!make_near_name(doc->scratch_name, sizeof(doc->scratch_name),
+                            near_path, "MDD", i, "TMP")) {
+            return;
+        }
+        if (!path_exists(doc->scratch_name)) {
             doc->scratch = fopen(doc->scratch_name, "w+b");
             return;
         }
-        fclose(doc->scratch);
-        doc->scratch = NULL;
     }
 }
 
@@ -328,16 +381,21 @@ void doc_close(Document *doc)
     doc_init(doc);
 }
 
-int doc_new(Document *doc)
+static int doc_new_near(Document *doc, const char *near_path)
 {
     doc_close(doc);
     doc_init(doc);
-    make_scratch_name(doc);
+    make_scratch_name(doc, near_path);
     if (doc->scratch == NULL) {
         doc->last_error = DOC_ERROR_IO;
         return 0;
     }
     return 1;
+}
+
+int doc_new(Document *doc)
+{
+    return doc_new_near(doc, NULL);
 }
 
 static int append_to_tail(Document *doc, DocPageId *tail,
@@ -374,7 +432,7 @@ int doc_load(Document *doc, const char *filename)
     if (fp == NULL) {
         return 0;
     }
-    if (!doc_new(doc)) {
+    if (!doc_new_near(doc, filename)) {
         fclose(fp);
         return 0;
     }
@@ -791,14 +849,24 @@ int doc_save(Document *doc, const char *filename)
     FILE *fp;
     DocPageId id;
     DocumentPage *page;
-    char tmp_name[16];
+    unsigned i;
+    int had_original;
 
     if (!flush_all(doc)) {
         return 0;
     }
 
-    strcpy(tmp_name, "MDSAVE.$$$");
-    fp = fopen(tmp_name, "wb");
+    fp = NULL;
+    for (i = 0; i < 1000; ++i) {
+        if (!make_near_name(save_tmp_name, sizeof(save_tmp_name),
+                            filename, "MDS", i, "$$$")) {
+            return 0;
+        }
+        if (!path_exists(save_tmp_name)) {
+            fp = fopen(save_tmp_name, "wb");
+            break;
+        }
+    }
     if (fp == NULL) {
         return 0;
     }
@@ -809,19 +877,45 @@ int doc_save(Document *doc, const char *filename)
         if (page == NULL ||
             (page->len > 0 && fwrite(page->data, 1, page->len, fp) != page->len)) {
             fclose(fp);
-            remove(tmp_name);
+            remove(save_tmp_name);
             return 0;
         }
         id = page->next;
     }
 
     if (fclose(fp) != 0) {
-        remove(tmp_name);
+        remove(save_tmp_name);
         return 0;
     }
-    remove(filename);
-    if (rename(tmp_name, filename) != 0) {
+
+    had_original = path_exists(filename);
+    save_backup_name[0] = '\0';
+    if (had_original) {
+        for (i = 0; i < 1000; ++i) {
+            if (!make_near_name(save_backup_name, sizeof(save_backup_name),
+                                filename, "MDB", i, "$$$")) {
+                remove(save_tmp_name);
+                return 0;
+            }
+            if (!path_exists(save_backup_name)) {
+                break;
+            }
+        }
+        if (i == 1000 || rename(filename, save_backup_name) != 0) {
+            remove(save_tmp_name);
+            return 0;
+        }
+    }
+
+    if (rename(save_tmp_name, filename) != 0) {
+        if (had_original) {
+            rename(save_backup_name, filename);
+        }
+        remove(save_tmp_name);
         return 0;
+    }
+    if (had_original) {
+        remove(save_backup_name);
     }
     return 1;
 }

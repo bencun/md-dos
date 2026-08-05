@@ -8,7 +8,7 @@
 #define TOOLBAR_ROW 1
 #define EDIT_TOP_ROW 2
 #define STATUS_ROW 25
-#define FILENAME_CAP 64
+#define FILENAME_CAP 128
 #define MESSAGE_CAP 48
 
 typedef struct AppState {

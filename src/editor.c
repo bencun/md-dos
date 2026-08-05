@@ -714,7 +714,7 @@ void editor_init(AppState *app)
     static const char welcome[] =
         "# Welcome to MD-DOS\n\n"
         "Start typing Markdown here.\n\n"
-        "Ctrl+L loads TEST.MD. Ctrl+S saves TEST.MD.\n";
+        "Ctrl+L opens a file. Ctrl+S saves to a file.\n";
 
     doc_init(&app->doc);
     doc_new(&app->doc);
@@ -760,10 +760,10 @@ void editor_handle_key(AppState *app, int key)
         toggle_inline_marker(app, "*");
         break;
     case 12:
-        file_load(app);
+        file_open_dialog(app);
         break;
     case 19:
-        file_save(app);
+        file_save_dialog(app);
         break;
     default:
         if (key >= 32 && key <= 126) {

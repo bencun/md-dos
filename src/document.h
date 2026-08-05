@@ -27,7 +27,7 @@ typedef struct DocumentCache {
 
 typedef struct Document {
     FILE *scratch;
-    char scratch_name[64];
+    char scratch_name[128];
     DocPageId head;
     DocPageId pages;
     DocPos length;

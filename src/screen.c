@@ -795,6 +795,19 @@ static void draw_toolbar(void)
                 SCREEN_COLS, 0x70);
 }
 
+static const char *display_filename(const char *path)
+{
+    const char *name = path;
+
+    while (*path != '\0') {
+        if (*path == '\\' || *path == '/' || *path == ':') {
+            name = path + 1;
+        }
+        ++path;
+    }
+    return name;
+}
+
 static void draw_status(const AppState *app)
 {
     char status[SCREEN_COLS + 1];
@@ -802,7 +815,8 @@ static void draw_status(const AppState *app)
 
     sprintf(status,
             " %.10s%c | Ctrl+L Load | Ctrl+S Save | Esc Exit | %.16s ",
-            app->filename, app->dirty ? '*' : ' ', app->message);
+            display_filename(app->filename),
+            app->dirty ? '*' : ' ', app->message);
     fill_row(status_row, 0x70);
     draw_padded(status_row, 1, status, SCREEN_COLS, 0x70);
 }

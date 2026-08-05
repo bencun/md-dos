@@ -22,7 +22,9 @@ Implemented now:
 - Top toolbar with formatting help.
 - Bottom status bar with filename, dirty marker, file commands, and status message.
 - Byte-oriented editing buffer with no UTF-8 handling.
-- `TEST.MD` load/save.
+- Modal DOS-style Open and Save dialogs with editable path/name fields.
+- Separate sorted file and directory list boxes, parent-folder navigation, and drive paths.
+- Save overwrite confirmation, unsaved-change confirmation, and modal filesystem errors.
 - Startup auto-loads `C:\TEST.MD` when present.
 - Selection with Shift+Arrow.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
@@ -47,8 +49,8 @@ Current key bindings:
 | F4 | Toggle list marker on current/selected line(s) |
 | Ctrl+B | Toggle bold markers around selection or insert bold markers at cursor |
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
-| Ctrl+L | Load `TEST.MD` |
-| Ctrl+S | Save `TEST.MD` |
+| Ctrl+L | Open the file browser |
+| Ctrl+S | Open the save dialog |
 | Ctrl+M | Hidden experimental toggle for retained graphics mode |
 | Shift+Arrow | Select text |
 | Page Up | Scroll up by about 80% of the editor viewport |
@@ -286,10 +288,14 @@ Current modules:
 ```text
 src/
   app.h       Shared AppState, screen constants, buffer sizes.
+  dialog.c    Generic modal controls, focus, events, alerts, confirmations.
+  dialog.h
+  filedlg.c   DOS file/folder enumeration and Open/Save browser UI.
+  filedlg.h
   main.c      Program entry and event loop.
   editor.c    Cursor movement, selection, editing, key handling, Markdown toggles.
   editor.h
-  fileio.c    TEST.MD load/save.
+  fileio.c    Document load/save workflows and dialog integration.
   fileio.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
               Also contains the current lightweight Markdown visual styling pass.
@@ -303,9 +309,41 @@ The current buffer is a disk-backed paged document:
 - File load streams bytes into 4 KB scratch pages.
 - The scratch page linked list is stored in a temporary DOS file.
 - The editor keeps only an 8-page cache resident in conventional memory.
-- Saves stream pages to a temporary output file before replacing the original.
+- Saves stream pages to a temporary output file beside the destination.
+- Existing destinations are renamed to a same-directory backup until the new
+  output rename succeeds, allowing restoration if replacement fails.
+- Scratch files use the opened document's directory when a path is available.
 
 This is intentionally simpler than a full piece table. It gives bounded conventional-memory use and supports files much larger than RAM, while accepting slower page scans for previous-line navigation, Markdown state scans, and large edits. Undo remains out of scope.
+
+## Dialog And File Browser
+
+`dialog.c` is a reusable synchronous text-mode dialog layer. A dialog is a
+framed window containing labels, editable text fields, list boxes, and buttons.
+The layer owns focus traversal, cursor placement, input editing, list scrolling,
+activation/cancel events, alerts, confirmations, and the editor-wide policy of
+discarding stale queued input.
+
+Steady-state dialog interaction is damage-based: focus changes redraw only the
+old and new focus indicators, list movement redraws only the old and new rows
+unless the list scroll position changes, and input changes redraw only their
+field. Full modal redraws are reserved for directory refreshes and returning
+from nested alerts or confirmations.
+
+The file browser builds on those controls rather than drawing its own widgets.
+It provides:
+
+- Editable current path and file name fields.
+- Separate alphabetically sorted file and directory lists.
+- `..` parent navigation and explicit DOS drive paths such as `A:\` or `C:\`.
+- Arrow, Home, End, Page Up, Page Down, Tab, Shift+Tab, Enter, and Escape.
+- Open-file existence checks and Save overwrite confirmation.
+- A 512-file and 128-directory conventional-memory listing budget. Oversized
+  directories remain usable but report that only the first entries are shown.
+
+The browser temporarily changes DOS's current drive/directory while navigating,
+constructs an absolute selected path, and restores the editor's original working
+directory before returning.
 
 ## Text Encoding
 
@@ -417,7 +455,7 @@ That API is intentionally cell-oriented for the first editor. A graphics preview
 6. Markdown syntax styling in 80x25 text mode.
 7. 80x43/80x50 VGA text support.
 8. Custom VGA text font loading.
-9. Save and Load dialogs.
+9. Save and Load dialogs. (implemented)
 10. Search and basic command prompt.
 11. Bounded Undo/Redo.
 12. Text-mode split view or preview mode.
@@ -458,7 +496,6 @@ Still out of scope:
 - Multiple open files.
 - Crash recovery.
 - Ctrl+Home/Ctrl+End.
-- Save and Load dialogs.
 - Undo/Redo.
 - Real gap buffer and line index.
 
