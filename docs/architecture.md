@@ -34,6 +34,7 @@ Implemented now:
 - The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
+- Interactive runs through `scripts/run.sh` use `dosbox-x/run-286.conf`, limiting DOSBox-X to 1 MB with XMS, EMS, and UMB disabled to approximate a constrained 286-class runtime. Build scripts do not use this profile.
 
 Current key bindings:
 
