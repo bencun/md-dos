@@ -315,6 +315,11 @@ The current buffer is a disk-backed paged document:
 - Existing destinations are renamed to a same-directory backup until the new
   output rename succeeds, allowing restoration if replacement fails.
 - Scratch files use the opened document's directory when a path is available.
+- Closing or replacing a document closes and deletes its `MDDnnn.TMP` paging
+  file, then removes any other exact `MDD000.TMP` through `MDD999.TMP` paging
+  names in that document directory. This also clears leftovers from crashed
+  sessions when a directory is used again. Program shutdown performs cleanup
+  explicitly and through an `atexit` fallback for normal C runtime exits.
 
 This is intentionally simpler than a full piece table. It gives bounded conventional-memory use and supports files much larger than RAM, while accepting slower page scans for previous-line navigation, Markdown state scans, and large edits. Undo remains out of scope.
 

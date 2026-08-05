@@ -5,9 +5,19 @@
 
 #include <conio.h>
 #include <dos.h>
+#include <stdlib.h>
 #include <string.h>
 
 static AppState app;
+static int document_active;
+
+static void cleanup_document(void)
+{
+    if (document_active) {
+        doc_close(&app.doc);
+        document_active = 0;
+    }
+}
 
 static void read_key(int *ascii, int *scan)
 {
@@ -39,6 +49,8 @@ int main(int argc, char **argv)
 
     screen_set_mode_80x25();
     editor_init(&app);
+    document_active = 1;
+    atexit(cleanup_document);
     if (argc > 1) {
         strncpy(app.filename, argv[1], FILENAME_CAP - 1);
         app.filename[FILENAME_CAP - 1] = '\0';
@@ -70,7 +82,7 @@ int main(int argc, char **argv)
         discard_pending_keys();
     }
 
+    cleanup_document();
     screen_set_mode_80x25();
-    doc_close(&app.doc);
     return 0;
 }

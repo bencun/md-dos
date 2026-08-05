@@ -21,6 +21,8 @@ static DocumentPage write_page;
 static unsigned char io_buf[DOC_PAGE_SIZE];
 static char save_tmp_name[128];
 static char save_backup_name[128];
+static char scratch_find_name[128];
+static char scratch_delete_name[128];
 static unsigned long revision_clock = 0;
 
 static void bump_revision(Document *doc)
@@ -82,6 +84,56 @@ static int path_exists(const char *path)
     }
     _dos_findclose(&found);
     return 1;
+}
+
+static int is_scratch_basename(const char *name)
+{
+    return strlen(name) == 10 &&
+           (name[0] == 'M' || name[0] == 'm') &&
+           (name[1] == 'D' || name[1] == 'd') &&
+           (name[2] == 'D' || name[2] == 'd') &&
+           name[3] >= '0' && name[3] <= '9' &&
+           name[4] >= '0' && name[4] <= '9' &&
+           name[5] >= '0' && name[5] <= '9' &&
+           name[6] == '.' &&
+           (name[7] == 'T' || name[7] == 't') &&
+           (name[8] == 'M' || name[8] == 'm') &&
+           (name[9] == 'P' || name[9] == 'p');
+}
+
+static void cleanup_scratch_files_near(const char *near_path)
+{
+    struct find_t found;
+    unsigned path_len = directory_prefix_len(near_path);
+    unsigned result;
+
+    if (path_len + 11 > sizeof(scratch_find_name)) {
+        return;
+    }
+    if (path_len > 0) {
+        memcpy(scratch_find_name, near_path, path_len);
+    }
+    strcpy(scratch_find_name + path_len, "MDD???.TMP");
+
+    result = _dos_findfirst(scratch_find_name,
+                            _A_NORMAL | _A_RDONLY | _A_HIDDEN |
+                            _A_SYSTEM | _A_ARCH,
+                            &found);
+    if (result != 0) {
+        return;
+    }
+    while (result == 0) {
+        if (is_scratch_basename(found.name) &&
+            path_len + strlen(found.name) < sizeof(scratch_delete_name)) {
+            if (path_len > 0) {
+                memcpy(scratch_delete_name, near_path, path_len);
+            }
+            strcpy(scratch_delete_name + path_len, found.name);
+            remove(scratch_delete_name);
+        }
+        result = _dos_findnext(&found);
+    }
+    _dos_findclose(&found);
 }
 
 static void make_scratch_name(Document *doc, const char *near_path)
@@ -376,6 +428,7 @@ void doc_close(Document *doc)
     }
     if (doc->scratch_name[0] != '\0') {
         remove(doc->scratch_name);
+        cleanup_scratch_files_near(doc->scratch_name);
         doc->scratch_name[0] = '\0';
     }
     doc_init(doc);
