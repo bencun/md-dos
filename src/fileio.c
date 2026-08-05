@@ -13,6 +13,8 @@ void file_load(AppState *app)
     }
 
     app->cursor_pos = 0;
+    app->cursor_line_start = 0;
+    app->cursor_line_next = doc_next_line(&app->doc, 0);
     app->sel_anchor = 0;
     app->view_top = 0;
     app->dirty_start = 0;

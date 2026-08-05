@@ -12,6 +12,7 @@ typedef unsigned long DocPageId;
 
 typedef struct DocumentPage {
     DocPageId next;
+    DocPageId prev;
     unsigned len;
     unsigned char data[DOC_PAGE_SIZE];
 } DocumentPage;
@@ -36,6 +37,7 @@ typedef struct Document {
     DocPageId cursor_prev;
     DocPos cursor_start;
     int cursor_valid;
+    unsigned long revision;
     int last_error;
 } Document;
 
@@ -46,6 +48,7 @@ int doc_load(Document *doc, const char *filename);
 int doc_save(Document *doc, const char *filename);
 DocPos doc_len(const Document *doc);
 int doc_get_byte(Document *doc, DocPos pos, char *ch);
+unsigned doc_read(Document *doc, DocPos pos, char *data, unsigned len);
 DocPos doc_read_line(Document *doc, DocPos pos, char *line, unsigned max_len,
                      unsigned *len);
 DocPos doc_next_line(Document *doc, DocPos pos);

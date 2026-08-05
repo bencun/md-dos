@@ -16,6 +16,8 @@ typedef struct AppState {
     char filename[FILENAME_CAP];
     char message[MESSAGE_CAP];
     DocPos cursor_pos;
+    DocPos cursor_line_start;
+    DocPos cursor_line_next;
     DocPos sel_anchor;
     DocPos view_top;
     DocPos dirty_start;

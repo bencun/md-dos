@@ -117,6 +117,23 @@ Current large-file budget:
 | Visible line scratch | screen-width buffers |
 | Position type | 32-bit byte offsets |
 
+The scratch-page chain is doubly linked. Forward and backward navigation start
+from the most recently located page, so nearby cursor movement does not restart
+at the document head. Page cache entries retain dirty pages and use an LRU
+replacement policy.
+
+The text renderer keeps a compact cache for the visible viewport: byte bounds,
+screen row, line height, and incoming inline-Markdown state for each displayed
+line. Cursor line bounds are retained in `AppState`. As a result, horizontal
+cursor movement and Shift+Arrow selection do not rescan line boundaries, and a
+selection change redraws only the affected cached rows. Sequential scrolling
+reuses Markdown state from the previous viewport. Fallback state discovery uses
+bulk page reads rather than one document lookup per byte.
+
+Simple one-byte edits update visible line offsets in place. Structural edits
+such as newline changes or multi-line formatting invalidate and rebuild the
+small viewport cache.
+
 The practical large-file limit should be DOS file capacity and available scratch/output disk space, not RAM. Editing very large files will be slower than a pure in-memory buffer because navigation and edits scan or touch disk-backed pages.
 
 ## Display Strategy

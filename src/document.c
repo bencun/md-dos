@@ -19,6 +19,12 @@ typedef struct PageLoc {
 
 static DocumentPage write_page;
 static unsigned char io_buf[DOC_PAGE_SIZE];
+static unsigned long revision_clock = 0;
+
+static void bump_revision(Document *doc)
+{
+    doc->revision = ++revision_clock;
+}
 
 static long page_file_offset(DocPageId id)
 {
@@ -55,6 +61,7 @@ void doc_init(Document *doc)
     doc->cursor_prev = DOC_NULL_PAGE;
     doc->cursor_start = 0;
     doc->cursor_valid = 0;
+    bump_revision(doc);
     doc->last_error = DOC_ERROR_NONE;
     for (i = 0; i < DOC_CACHE_PAGES; ++i) {
         doc->cache[i].id = DOC_NULL_PAGE;
@@ -168,6 +175,7 @@ static DocPageId append_page(Document *doc, const unsigned char *data,
 
     id = doc->pages;
     write_page.next = DOC_NULL_PAGE;
+    write_page.prev = DOC_NULL_PAGE;
     write_page.len = len;
     if (len > 0 && data != NULL) {
         memcpy(write_page.data, data, len);
@@ -194,6 +202,21 @@ static int set_next(Document *doc, DocPageId id, DocPageId next)
         return 0;
     }
     page->next = next;
+    return 1;
+}
+
+static int set_prev(Document *doc, DocPageId id, DocPageId prev)
+{
+    DocumentPage *page;
+
+    if (id == DOC_NULL_PAGE) {
+        return 1;
+    }
+    page = load_page(doc, id, 1);
+    if (page == NULL) {
+        return 0;
+    }
+    page->prev = prev;
     return 1;
 }
 
@@ -230,6 +253,31 @@ static int locate_pos(Document *doc, DocPos pos, PageLoc *loc)
             prev = doc->cursor_id;
             id = page->next;
             start = doc->cursor_start + page->len;
+        } else {
+            id = doc->cursor_id;
+            start = doc->cursor_start;
+            while (id != DOC_NULL_PAGE && pos < start) {
+                page = load_page(doc, id, 0);
+                if (page == NULL || page->prev == DOC_NULL_PAGE) {
+                    id = doc->head;
+                    prev = DOC_NULL_PAGE;
+                    start = 0;
+                    break;
+                }
+                id = page->prev;
+                page = load_page(doc, id, 0);
+                if (page == NULL) {
+                    return 0;
+                }
+                start -= page->len;
+            }
+            if (id != DOC_NULL_PAGE && start != 0) {
+                page = load_page(doc, id, 0);
+                if (page == NULL) {
+                    return 0;
+                }
+                prev = page->prev;
+            }
         }
     }
 
@@ -307,6 +355,9 @@ static int append_to_tail(Document *doc, DocPageId *tail,
     if (*tail != DOC_NULL_PAGE && !set_next(doc, *tail, id)) {
         return 0;
     }
+    if (*tail != DOC_NULL_PAGE && !set_prev(doc, id, *tail)) {
+        return 0;
+    }
     *tail = id;
     doc->length += len;
     doc->cursor_valid = 0;
@@ -367,6 +418,33 @@ int doc_get_byte(Document *doc, DocPos pos, char *ch)
     }
     *ch = (char)page->data[loc.offset];
     return 1;
+}
+
+unsigned doc_read(Document *doc, DocPos pos, char *data, unsigned len)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    unsigned total = 0;
+    unsigned take;
+
+    while (total < len && pos < doc->length) {
+        if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+            break;
+        }
+        page = load_page(doc, loc.id, 0);
+        if (page == NULL || loc.offset >= page->len) {
+            break;
+        }
+        take = page->len - loc.offset;
+        if (take > len - total) {
+            take = len - total;
+        }
+        memcpy(data + total, page->data + loc.offset, take);
+        total += take;
+        pos += take;
+    }
+
+    return total;
 }
 
 DocPos doc_read_line(Document *doc, DocPos pos, char *line, unsigned max_len,
@@ -430,23 +508,6 @@ DocPos doc_next_line(Document *doc, DocPos pos)
     return pos;
 }
 
-static DocPageId find_prev_page(Document *doc, DocPageId target)
-{
-    DocPageId prev = DOC_NULL_PAGE;
-    DocPageId id = doc->head;
-    DocumentPage *page;
-
-    while (id != DOC_NULL_PAGE && id != target) {
-        page = load_page(doc, id, 0);
-        if (page == NULL) {
-            return DOC_NULL_PAGE;
-        }
-        prev = id;
-        id = page->next;
-    }
-    return prev;
-}
-
 DocPos doc_line_start_before(Document *doc, DocPos pos)
 {
     PageLoc loc;
@@ -492,19 +553,16 @@ DocPos doc_line_start_before(Document *doc, DocPos pos)
         }
         start -= page->len;
         i = page->len;
-        prev = find_prev_page(doc, id);
+        prev = page->prev;
     }
 }
 
 DocPos doc_prev_line(Document *doc, DocPos pos)
 {
-    DocPos start;
-
-    start = doc_line_start_before(doc, pos);
-    if (start == 0) {
+    if (pos == 0) {
         return 0;
     }
-    return doc_line_start_before(doc, start - 1);
+    return doc_line_start_before(doc, pos - 1);
 }
 
 DocPos doc_move_to_col(Document *doc, DocPos line_start, DocPos wanted_col)
@@ -541,6 +599,7 @@ static int split_page(Document *doc, PageLoc *loc)
 {
     DocumentPage *page;
     DocPageId new_id;
+    DocPageId after;
     unsigned right_len;
 
     page = load_page(doc, loc->id, 1);
@@ -548,11 +607,14 @@ static int split_page(Document *doc, PageLoc *loc)
         return 0;
     }
     right_len = page->len - loc->offset;
+    after = page->next;
     new_id = append_page(doc, &page->data[loc->offset], right_len);
     if (new_id == DOC_NULL_PAGE) {
         return 0;
     }
-    if (!set_next(doc, new_id, page->next)) {
+    if (!set_next(doc, new_id, after) ||
+        !set_prev(doc, new_id, loc->id) ||
+        !set_prev(doc, after, new_id)) {
         return 0;
     }
     page = load_page(doc, loc->id, 1);
@@ -582,7 +644,11 @@ int doc_insert(Document *doc, DocPos pos, const char *data, unsigned len)
     }
 
     if (loc.id == DOC_NULL_PAGE) {
-        return append_to_tail(doc, &loc.prev, (const unsigned char *)data, len);
+        if (!append_to_tail(doc, &loc.prev, (const unsigned char *)data, len)) {
+            return 0;
+        }
+        bump_revision(doc);
+        return 1;
     }
 
     page = load_page(doc, loc.id, 1);
@@ -597,7 +663,11 @@ int doc_insert(Document *doc, DocPos pos, const char *data, unsigned len)
         memcpy(&page->data[loc.offset], data, len);
         page->len += len;
         doc->length += len;
-        doc->cursor_valid = 0;
+        doc->cursor_id = loc.id;
+        doc->cursor_prev = loc.prev;
+        doc->cursor_start = loc.page_start;
+        doc->cursor_valid = 1;
+        bump_revision(doc);
         return 1;
     }
 
@@ -622,6 +692,9 @@ int doc_insert(Document *doc, DocPos pos, const char *data, unsigned len)
         if (last_new != DOC_NULL_PAGE && !set_next(doc, last_new, id)) {
             return 0;
         }
+        if (!set_prev(doc, id, last_new == DOC_NULL_PAGE ? loc.id : last_new)) {
+            return 0;
+        }
         last_new = id;
         data += chunk;
         len -= chunk;
@@ -634,7 +707,11 @@ int doc_insert(Document *doc, DocPos pos, const char *data, unsigned len)
     if (last_new != DOC_NULL_PAGE && !set_next(doc, last_new, after)) {
         return 0;
     }
+    if (!set_prev(doc, after, last_new)) {
+        return 0;
+    }
     doc->cursor_valid = 0;
+    bump_revision(doc);
     return 1;
 }
 
@@ -644,6 +721,7 @@ int doc_delete(Document *doc, DocPos pos, DocPos len)
     DocumentPage *page;
     DocPos remaining = len;
     unsigned take;
+    DocPageId next_id;
 
     if (len == 0) {
         return 1;
@@ -673,16 +751,25 @@ int doc_delete(Document *doc, DocPos pos, DocPos len)
         page->len -= take;
         remaining -= take;
         doc->length -= take;
-        doc->cursor_valid = 0;
+        doc->cursor_id = loc.id;
+        doc->cursor_prev = loc.prev;
+        doc->cursor_start = loc.page_start;
+        doc->cursor_valid = 1;
 
         if (page->len == 0 && page->next != DOC_NULL_PAGE) {
+            next_id = page->next;
             if (loc.prev == DOC_NULL_PAGE) {
-                doc->head = page->next;
-            } else if (!set_next(doc, loc.prev, page->next)) {
+                doc->head = next_id;
+            } else if (!set_next(doc, loc.prev, next_id)) {
                 return 0;
             }
+            if (!set_prev(doc, next_id, loc.prev)) {
+                return 0;
+            }
+            doc->cursor_valid = 0;
         }
     }
+    bump_revision(doc);
     return 1;
 }
 

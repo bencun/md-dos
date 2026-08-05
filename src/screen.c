@@ -41,10 +41,84 @@ typedef struct LineRenderInfo {
     int rule_line;
 } LineRenderInfo;
 
+typedef struct ScreenLineCache {
+    DocPos start;
+    DocPos next;
+    MarkdownState state;
+    int row;
+    int height;
+} ScreenLineCache;
+
 static int graphics_active = 0;
 static int last_cursor_row = -1;
 static int last_cursor_col = -1;
 static unsigned char far *font8x8 = 0;
+static ScreenLineCache view_cache[GRAPHICS_ROWS];
+static int view_cache_count = 0;
+static int view_cache_valid = 0;
+static int view_cache_graphics = 0;
+static DocPos view_cache_top = 0;
+static DocPos view_cache_doc_len = 0;
+static unsigned long view_cache_revision = 0;
+static char inline_scan[512];
+static DocPos visibility_ring[GRAPHICS_ROWS];
+static unsigned short text_row_cells[SCREEN_COLS];
+
+static int find_cached_line(DocPos start)
+{
+    int i;
+
+    for (i = 0; i < view_cache_count; ++i) {
+        if (view_cache[i].start == start) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int adjust_cache_for_simple_edit(const AppState *app)
+{
+    long delta;
+    int edit_line;
+    int i;
+
+    if (!view_cache_valid || view_cache_graphics || app->graphics_mode ||
+        view_cache_top != app->view_top || !app->line_dirty ||
+        app->screen_dirty || app->doc.revision != view_cache_revision + 1) {
+        return 0;
+    }
+
+    delta = (long)doc_len(&app->doc) - (long)view_cache_doc_len;
+    if (delta != 1 && delta != -1) {
+        return 0;
+    }
+
+    edit_line = find_cached_line(app->dirty_start);
+    if (edit_line < 0) {
+        for (i = 0; i < view_cache_count; ++i) {
+            if (app->dirty_start >= view_cache[i].start &&
+                app->dirty_start < view_cache[i].next) {
+                edit_line = i;
+                break;
+            }
+        }
+    }
+    if (edit_line < 0) {
+        return 0;
+    }
+
+    view_cache[edit_line].next =
+        (DocPos)((long)view_cache[edit_line].next + delta);
+    for (i = edit_line + 1; i < view_cache_count; ++i) {
+        view_cache[i].start =
+            (DocPos)((long)view_cache[i].start + delta);
+        view_cache[i].next =
+            (DocPos)((long)view_cache[i].next + delta);
+    }
+    view_cache_revision = app->doc.revision;
+    view_cache_doc_len = doc_len(&app->doc);
+    return 1;
+}
 
 static int screen_rows_for_app(const AppState *app)
 {
@@ -143,6 +217,17 @@ static void write_char_attr(int row, int col, char ch, int attr)
     offset = (unsigned)(((row - 1) * SCREEN_COLS + (col - 1)) * 2);
     video[offset] = (unsigned char)ch;
     video[offset + 1] = (unsigned char)attr;
+}
+
+static void blit_text_row(int row, const unsigned short *cells)
+{
+    unsigned short far *video =
+        (unsigned short far *)MK_FP(0xB800, (row - 1) * SCREEN_COLS * 2);
+    unsigned col;
+
+    for (col = 0; col < SCREEN_COLS; ++col) {
+        video[col] = cells[col];
+    }
 }
 
 static int graphics_attr(int attr)
@@ -331,16 +416,6 @@ static DocPos next_line_start(const AppState *app, DocPos pos)
     return doc_next_line((Document *)&app->doc, pos);
 }
 
-static DocPos previous_line_start(const AppState *app, DocPos pos)
-{
-    return doc_prev_line((Document *)&app->doc, pos);
-}
-
-static DocPos line_col(const AppState *app, DocPos pos)
-{
-    return pos - line_start_before(app, pos);
-}
-
 static int pos_is_selected(const AppState *app, DocPos pos)
 {
     DocPos start;
@@ -468,6 +543,22 @@ static DocPos read_line(const AppState *app,
     return doc_read_line((Document *)&app->doc, pos, line, SCREEN_COLS, len);
 }
 
+static unsigned read_line_prefix(const AppState *app,
+                                 DocPos pos,
+                                 char *line)
+{
+    unsigned len;
+    unsigned i;
+
+    len = doc_read((Document *)&app->doc, pos, line, SCREEN_COLS);
+    for (i = 0; i < len; ++i) {
+        if (line[i] == '\n') {
+            return i;
+        }
+    }
+    return len;
+}
+
 static int graphics_line_height_at(const AppState *app, DocPos pos)
 {
     char line[SCREEN_COLS];
@@ -501,6 +592,8 @@ static void compute_inline_state_at(const AppState *app,
                                     MarkdownState *state)
 {
     DocPos pos;
+    unsigned count;
+    unsigned i;
     char ch;
     char next;
 
@@ -516,29 +609,40 @@ static void compute_inline_state_at(const AppState *app,
     }
 
     while (pos < target_pos && pos < doc_len(&app->doc)) {
-        if (!doc_get_byte((Document *)&app->doc, pos, &ch)) {
+        count = (unsigned)(target_pos - pos);
+        if (count > sizeof(inline_scan)) {
+            count = sizeof(inline_scan);
+        }
+        count = doc_read((Document *)&app->doc, pos, inline_scan, count);
+        if (count == 0) {
             break;
         }
-        if (ch == '\n') {
-            ++pos;
-            continue;
+        if (count > 1 && pos + count < target_pos &&
+            inline_scan[count - 1] == '*') {
+            --count;
         }
-
-        next = '\0';
-        if (pos + 1 < target_pos) {
-            doc_get_byte((Document *)&app->doc, pos + 1, &next);
+        i = 0;
+        while (i < count) {
+            ch = inline_scan[i];
+            if (ch == '\n') {
+                ++i;
+                continue;
+            }
+            next = '\0';
+            if (i + 1 < count) {
+                next = inline_scan[i + 1];
+            } else if (pos + i + 1 < target_pos) {
+                doc_get_byte((Document *)&app->doc, pos + i + 1, &next);
+            }
+            if (!state->in_code && ch == '*' && next == '*') {
+                state->in_bold = !state->in_bold;
+                i += 2;
+                continue;
+            }
+            scan_inline_byte(state, ch, next);
+            ++i;
         }
-        if (!state->in_code &&
-            pos + 1 < target_pos &&
-            ch == '*' &&
-            next == '*') {
-            state->in_bold = !state->in_bold;
-            pos += 2;
-            continue;
-        }
-
-        scan_inline_byte(state, ch, next);
-        ++pos;
+        pos += count;
     }
 }
 
@@ -645,13 +749,24 @@ static int cursor_row_from_view(const AppState *app)
     DocPos pos = app->view_top;
     int row = EDIT_TOP_ROW;
     int status_row = status_row_for_app(app);
+    int i;
+
+    if (view_cache_valid && view_cache_top == app->view_top &&
+        view_cache_revision == app->doc.revision &&
+        view_cache_graphics == app->graphics_mode) {
+        for (i = 0; i < view_cache_count; ++i) {
+            if (view_cache[i].start == app->cursor_line_start) {
+                return view_cache[i].row;
+            }
+        }
+    }
 
     if (app->graphics_mode) {
         DocPos next_pos;
 
-        while (pos < app->cursor_pos && row < status_row) {
+        while (pos < app->cursor_line_start && row < status_row) {
             next_pos = next_line_start(app, pos);
-            if (app->cursor_pos < next_pos || next_pos == pos) {
+            if (app->cursor_line_start < next_pos || next_pos == pos) {
                 break;
             }
             row += graphics_line_height_at(app, pos);
@@ -660,9 +775,9 @@ static int cursor_row_from_view(const AppState *app)
         return row;
     }
 
-    while (pos < app->cursor_pos && row < status_row) {
+    while (pos < app->cursor_line_start && row < status_row) {
         DocPos next_pos = next_line_start(app, pos);
-        if (app->cursor_pos < next_pos || next_pos == pos) {
+        if (app->cursor_line_start < next_pos || next_pos == pos) {
             break;
         }
         pos = next_pos;
@@ -694,6 +809,7 @@ static void draw_status(const AppState *app)
 
 static DocPos draw_text_line(const AppState *app,
                              DocPos pos,
+                             DocPos next_pos,
                              int row,
                              MarkdownState *state)
 {
@@ -703,18 +819,38 @@ static DocPos draw_text_line(const AppState *app,
     unsigned len = 0;
     unsigned col;
     int attr;
+    DocPos sel_start = 0;
+    DocPos sel_end = 0;
+    int has_selection = 0;
 
-    pos = read_line(app, pos, line, &len);
+    len = read_line_prefix(app, pos, line);
 
     compute_markdown_attrs(line, len, attrs, state);
-    fill_row(row, ATTR_EDIT);
 
-    for (col = 0; col < len; ++col) {
-        attr = pos_is_selected(app, line_start + col) ? ATTR_SELECTION : attrs[col];
-        write_cell_attr(row, col + 1, line[col], attr);
+    if (app->selection_active && app->sel_anchor != app->cursor_pos) {
+        if (app->sel_anchor < app->cursor_pos) {
+            sel_start = app->sel_anchor;
+            sel_end = app->cursor_pos;
+        } else {
+            sel_start = app->cursor_pos;
+            sel_end = app->sel_anchor;
+        }
+        has_selection = 1;
     }
 
-    return pos;
+    for (col = 0; col < SCREEN_COLS; ++col) {
+        text_row_cells[col] = (unsigned short)(' ' | (ATTR_EDIT << 8));
+    }
+
+    for (col = 0; col < len; ++col) {
+        attr = has_selection && line_start + col >= sel_start &&
+               line_start + col < sel_end ? ATTR_SELECTION : attrs[col];
+        text_row_cells[col] =
+            (unsigned short)((unsigned char)line[col] | (attr << 8));
+    }
+    blit_text_row(row, text_row_cells);
+
+    return next_pos;
 }
 
 static DocPos draw_graphics_text_line(const AppState *app,
@@ -868,21 +1004,56 @@ static void draw_editor(const AppState *app)
     MarkdownState state;
     int row;
     int height;
+    int cache_index = 0;
+    int state_found = 0;
     int status_row = status_row_for_app(app);
 
-    compute_inline_state_at(app, app->view_top, &state);
+    state.in_code = 0;
+    state.in_bold = 0;
+    state.in_italic = 0;
+    if (view_cache_valid &&
+        view_cache_revision == app->doc.revision &&
+        view_cache_graphics == app->graphics_mode) {
+        for (cache_index = 0; cache_index < view_cache_count; ++cache_index) {
+            if (view_cache[cache_index].start == app->view_top) {
+                state = view_cache[cache_index].state;
+                state_found = 1;
+                break;
+            }
+        }
+    }
+    if (!state_found) {
+        compute_inline_state_at(app, app->view_top, &state);
+    }
+
+    view_cache_valid = 0;
+    cache_index = 0;
     row = EDIT_TOP_ROW;
-    while (row < status_row) {
+    while (row < status_row && cache_index < GRAPHICS_ROWS) {
+        view_cache[cache_index].start = pos;
+        view_cache[cache_index].state = state;
+        view_cache[cache_index].row = row;
         if (graphics_active) {
             height = graphics_line_height_at(app, pos);
             next_pos = draw_graphics_text_line(app, pos, row, &state);
             pos = next_pos;
             row += height;
         } else {
-            pos = draw_text_line(app, pos, row, &state);
+            next_pos = next_line_start(app, pos);
+            pos = draw_text_line(app, pos, next_pos, row, &state);
             ++row;
+            height = 1;
         }
+        view_cache[cache_index].next = pos;
+        view_cache[cache_index].height = height;
+        ++cache_index;
     }
+    view_cache_count = cache_index;
+    view_cache_top = app->view_top;
+    view_cache_doc_len = doc_len(&app->doc);
+    view_cache_revision = app->doc.revision;
+    view_cache_graphics = app->graphics_mode;
+    view_cache_valid = 1;
 }
 
 static void advance_state_over_line(const AppState *app,
@@ -939,7 +1110,7 @@ static void draw_editor_line_at_row(const AppState *app, int row)
         ++scan_row;
     }
 
-    draw_text_line(app, pos, row, &state);
+    draw_text_line(app, pos, next_line_start(app, pos), row, &state);
 }
 
 static int ranges_intersect(DocPos a_start,
@@ -954,31 +1125,30 @@ static int ranges_intersect(DocPos a_start,
         b_end = b_start;
     }
 
-    return a_start <= b_end && b_start <= a_end;
+    return a_start < b_end && b_start < a_end;
 }
 
 static void draw_text_dirty_range(const AppState *app)
 {
-    DocPos pos = app->view_top;
-    DocPos line_start;
-    DocPos line_end;
     MarkdownState state;
-    int row;
-    int status_row = status_row_for_app(app);
+    int i;
 
-    compute_inline_state_at(app, app->view_top, &state);
+    if (view_cache_revision != app->doc.revision) {
+        adjust_cache_for_simple_edit(app);
+    }
+    if (!view_cache_valid || view_cache_top != app->view_top ||
+        view_cache_revision != app->doc.revision || view_cache_graphics) {
+        draw_editor(app);
+        return;
+    }
 
-    for (row = EDIT_TOP_ROW; row < status_row; ++row) {
-        line_start = pos;
-        line_end = next_line_start(app, pos);
-
-        if (ranges_intersect(line_start, line_end, app->dirty_start, app->dirty_end)) {
-            draw_text_line(app, pos, row, &state);
-        } else {
-            advance_state_over_line(app, pos, &state);
+    for (i = 0; i < view_cache_count; ++i) {
+        if (ranges_intersect(view_cache[i].start, view_cache[i].next,
+                             app->dirty_start, app->dirty_end)) {
+            state = view_cache[i].state;
+            draw_text_line(app, view_cache[i].start, view_cache[i].next,
+                           view_cache[i].row, &state);
         }
-
-        pos = line_end;
     }
 }
 
@@ -1113,18 +1283,80 @@ void screen_set_mode_80x25(void)
 
 int screen_ensure_cursor_visible(AppState *app)
 {
-    int row;
+    DocPos pos;
+    DocPos next;
+    unsigned line_index;
+    unsigned rows;
+    int i;
+    int top_index;
+    int cursor_index;
     int status_row = status_row_for_app(app);
     DocPos old_view_top = app->view_top;
 
-    while (app->cursor_pos < app->view_top) {
-        app->view_top = previous_line_start(app, app->view_top);
+    if (app->cursor_line_start < app->view_top) {
+        app->view_top = app->cursor_line_start;
+        return app->view_top != old_view_top;
     }
 
-    row = cursor_row_from_view(app);
-    while (row >= status_row) {
-        app->view_top = next_line_start(app, app->view_top);
-        row = cursor_row_from_view(app);
+    if (view_cache_revision != app->doc.revision) {
+        adjust_cache_for_simple_edit(app);
+    }
+
+    if (view_cache_valid &&
+        view_cache_revision == app->doc.revision &&
+        view_cache_graphics == app->graphics_mode &&
+        !app->graphics_mode) {
+        top_index = find_cached_line(app->view_top);
+        cursor_index = find_cached_line(app->cursor_line_start);
+        rows = (unsigned)(status_row - EDIT_TOP_ROW);
+        if (top_index >= 0 && cursor_index >= top_index &&
+            (unsigned)(cursor_index - top_index) < rows) {
+            return 0;
+        }
+        if (top_index >= 0 && view_cache_count > 0 &&
+            app->cursor_line_start == view_cache[view_cache_count - 1].next &&
+            (unsigned)(view_cache_count - top_index) < rows) {
+            return 0;
+        }
+    }
+
+    if (view_cache_valid && view_cache_top == app->view_top &&
+        view_cache_revision == app->doc.revision &&
+        view_cache_graphics == app->graphics_mode) {
+        for (i = 0; i < view_cache_count; ++i) {
+            if (view_cache[i].start == app->cursor_line_start) {
+                return 0;
+            }
+        }
+        if (!app->graphics_mode && view_cache_count > 1 &&
+            app->cursor_line_start == view_cache[view_cache_count - 1].next) {
+            app->view_top = view_cache[1].start;
+            return 1;
+        }
+    }
+
+    if (app->graphics_mode) {
+        while (cursor_row_from_view(app) >= status_row) {
+            app->view_top = next_line_start(app, app->view_top);
+        }
+        return app->view_top != old_view_top;
+    }
+
+    rows = (unsigned)(status_row - EDIT_TOP_ROW);
+    pos = app->view_top;
+    line_index = 0;
+    while (pos < app->cursor_line_start) {
+        visibility_ring[line_index % rows] = pos;
+        next = next_line_start(app, pos);
+        if (next == pos) {
+            break;
+        }
+        pos = next;
+        ++line_index;
+    }
+    if (line_index >= rows) {
+        app->view_top =
+            visibility_ring[(line_index - rows + 1) % rows];
     }
 
     return app->view_top != old_view_top;
@@ -1133,7 +1365,7 @@ int screen_ensure_cursor_visible(AppState *app)
 void screen_place_cursor(const AppState *app)
 {
     int row = cursor_row_from_view(app);
-    int col = (int)line_col(app, app->cursor_pos) + 1;
+    int col = (int)(app->cursor_pos - app->cursor_line_start) + 1;
     char cursor_ch = ' ';
     char ch;
     int old_row;

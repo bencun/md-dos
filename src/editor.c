@@ -26,7 +26,23 @@ static DocPos next_line_start(AppState *app, DocPos pos)
 
 static DocPos line_col(AppState *app, DocPos pos)
 {
+    if (pos == app->cursor_pos) {
+        return pos - app->cursor_line_start;
+    }
     return pos - line_start_before(app, pos);
+}
+
+static void set_cursor_line(AppState *app, DocPos start, DocPos next)
+{
+    app->cursor_line_start = start;
+    app->cursor_line_next = next;
+}
+
+static void find_cursor_line(AppState *app)
+{
+    DocPos start = line_start_before(app, app->cursor_pos);
+
+    set_cursor_line(app, start, next_line_start(app, start));
 }
 
 static int shift_is_down(void)
@@ -79,16 +95,18 @@ static void mark_range_dirty(AppState *app, DocPos start, DocPos end)
     app->line_dirty = 1;
 }
 
-static void mark_selection_motion_dirty(AppState *app, DocPos old_pos)
+static void mark_selection_motion_dirty(AppState *app,
+                                        DocPos old_line_start,
+                                        DocPos old_line_next)
 {
     if (app->selection_active) {
-        app->dirty_start = line_start_before(app, old_pos);
-        app->dirty_end = next_line_start(app, old_pos);
-        if (line_start_before(app, app->cursor_pos) < app->dirty_start) {
-            app->dirty_start = line_start_before(app, app->cursor_pos);
+        app->dirty_start = old_line_start;
+        app->dirty_end = old_line_next;
+        if (app->cursor_line_start < app->dirty_start) {
+            app->dirty_start = app->cursor_line_start;
         }
-        if (next_line_start(app, app->cursor_pos) > app->dirty_end) {
-            app->dirty_end = next_line_start(app, app->cursor_pos);
+        if (app->cursor_line_next > app->dirty_end) {
+            app->dirty_end = app->cursor_line_next;
         }
         app->line_dirty = 1;
     }
@@ -136,6 +154,7 @@ static void delete_range(AppState *app, DocPos start, DocPos end, int full_redra
         return;
     }
     app->cursor_pos = start;
+    find_cursor_line(app);
     app->selection_active = 0;
     mark_content_dirty(app, full_redraw);
     if (!full_redraw) {
@@ -214,6 +233,7 @@ static void toggle_inline_marker(AppState *app, const char *marker)
     }
 
     app->selection_active = 1;
+    find_cursor_line(app);
     mark_content_dirty(app, 0);
     mark_range_dirty(app, start >= marker_len ? start - marker_len : start,
                      end + marker_len);
@@ -309,6 +329,7 @@ static void toggle_heading(AppState *app, unsigned target_level)
     }
 
     app->cursor_pos = start;
+    find_cursor_line(app);
     app->selection_active = 0;
     mark_content_dirty(app, 0);
     mark_range_dirty(app, start, end);
@@ -350,6 +371,7 @@ static void toggle_list(AppState *app)
     }
 
     app->cursor_pos = start;
+    find_cursor_line(app);
     app->selection_active = 0;
     mark_content_dirty(app, 0);
     mark_range_dirty(app, start, end);
@@ -381,6 +403,12 @@ static void insert_char(AppState *app, char ch, int full_redraw)
         return;
     }
     ++app->cursor_pos;
+    if (ch == '\n') {
+        set_cursor_line(app, app->cursor_pos,
+                        next_line_start(app, app->cursor_pos));
+    } else {
+        app->cursor_line_next += 1;
+    }
     if (is_inline_marker_char(ch)) {
         full_redraw = 1;
     }
@@ -397,9 +425,7 @@ static void backspace_char(AppState *app)
 
     if (has_selection(app)) {
         delete_range(app, selection_start(app),
-                     selection_end(app),
-                     line_start_before(app, selection_start(app)) !=
-                         line_start_before(app, selection_end(app)));
+                     selection_end(app), 1);
         return;
     }
 
@@ -417,6 +443,11 @@ static void backspace_char(AppState *app)
         return;
     }
     --app->cursor_pos;
+    if (ch == '\n') {
+        find_cursor_line(app);
+    } else {
+        --app->cursor_line_next;
+    }
     mark_content_dirty(app, full_redraw);
     if (!full_redraw) {
         app->line_dirty = 1;
@@ -430,9 +461,7 @@ static void delete_char(AppState *app)
 
     if (has_selection(app)) {
         delete_range(app, selection_start(app),
-                     selection_end(app),
-                     line_start_before(app, selection_start(app)) !=
-                         line_start_before(app, selection_end(app)));
+                     selection_end(app), 1);
         return;
     }
 
@@ -448,6 +477,11 @@ static void delete_char(AppState *app)
         strcpy(app->message, "Delete failed");
         app->status_dirty = 1;
         return;
+    }
+    if (ch == '\n') {
+        find_cursor_line(app);
+    } else {
+        --app->cursor_line_next;
     }
     mark_content_dirty(app, full_redraw);
     if (!full_redraw) {
@@ -468,56 +502,74 @@ static void insert_markup_pair(AppState *app, const char *left, const char *righ
         return;
     }
     app->cursor_pos = start + left_len;
+    app->cursor_line_next += left_len + right_len;
     mark_content_dirty(app, 0);
     mark_range_dirty(app, start, start + left_len + right_len);
 }
 
 static void move_left(AppState *app, int selecting)
 {
-    DocPos old_pos = app->cursor_pos;
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
 
     update_selection_after_move(app, selecting);
     if (app->cursor_pos > 0) {
+        if (app->cursor_pos == app->cursor_line_start) {
+            set_cursor_line(app,
+                            previous_line_start(app, app->cursor_line_start),
+                            app->cursor_line_start);
+        }
         --app->cursor_pos;
     }
-    mark_selection_motion_dirty(app, old_pos);
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
 static void move_right(AppState *app, int selecting)
 {
-    DocPos old_pos = app->cursor_pos;
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
+    char ch;
 
     update_selection_after_move(app, selecting);
     if (app->cursor_pos < doc_length(app)) {
+        if (app->cursor_pos + 1 == app->cursor_line_next &&
+            byte_at(app, app->cursor_pos, &ch) && ch == '\n') {
+            set_cursor_line(app, app->cursor_line_next,
+                            next_line_start(app, app->cursor_line_next));
+        }
         ++app->cursor_pos;
     }
-    mark_selection_motion_dirty(app, old_pos);
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
 static void move_up(AppState *app, int selecting)
 {
-    DocPos old_pos = app->cursor_pos;
-    DocPos col = line_col(app, app->cursor_pos);
-    DocPos prev = previous_line_start(app, app->cursor_pos);
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
+    DocPos col = app->cursor_pos - app->cursor_line_start;
+    DocPos prev = previous_line_start(app, app->cursor_line_start);
 
     update_selection_after_move(app, selecting);
-    if (prev != line_start_before(app, app->cursor_pos)) {
+    if (prev != app->cursor_line_start) {
         app->cursor_pos = move_to_col(app, prev, col);
+        set_cursor_line(app, prev, old_line_start);
     }
-    mark_selection_motion_dirty(app, old_pos);
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
 static void move_down(AppState *app, int selecting)
 {
-    DocPos old_pos = app->cursor_pos;
-    DocPos col = line_col(app, app->cursor_pos);
-    DocPos next = next_line_start(app, app->cursor_pos);
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
+    DocPos col = app->cursor_pos - app->cursor_line_start;
+    DocPos next = app->cursor_line_next;
 
     update_selection_after_move(app, selecting);
     if (next != app->cursor_pos && next < doc_length(app)) {
         app->cursor_pos = move_to_col(app, next, col);
+        set_cursor_line(app, next, next_line_start(app, next));
     }
-    mark_selection_motion_dirty(app, old_pos);
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
 static unsigned page_step(const AppState *app)
@@ -536,7 +588,7 @@ static unsigned page_step(const AppState *app)
 
 static void move_page_up(AppState *app, int selecting)
 {
-    DocPos col = line_col(app, app->cursor_pos);
+    DocPos col = app->cursor_pos - app->cursor_line_start;
     unsigned count = page_step(app);
     DocPos prev;
 
@@ -553,11 +605,12 @@ static void move_page_up(AppState *app, int selecting)
 
     count = page_step(app);
     while (count > 0) {
-        prev = previous_line_start(app, app->cursor_pos);
-        if (prev == line_start_before(app, app->cursor_pos)) {
+        prev = previous_line_start(app, app->cursor_line_start);
+        if (prev == app->cursor_line_start) {
             break;
         }
         app->cursor_pos = move_to_col(app, prev, col);
+        set_cursor_line(app, prev, app->cursor_line_start);
         --count;
     }
 
@@ -566,7 +619,7 @@ static void move_page_up(AppState *app, int selecting)
 
 static void move_page_down(AppState *app, int selecting)
 {
-    DocPos col = line_col(app, app->cursor_pos);
+    DocPos col = app->cursor_pos - app->cursor_line_start;
     unsigned count = page_step(app);
     DocPos next;
 
@@ -583,11 +636,12 @@ static void move_page_down(AppState *app, int selecting)
 
     count = page_step(app);
     while (count > 0) {
-        next = next_line_start(app, app->cursor_pos);
+        next = app->cursor_line_next;
         if (next == app->cursor_pos || next >= doc_length(app)) {
             break;
         }
         app->cursor_pos = move_to_col(app, next, col);
+        set_cursor_line(app, next, next_line_start(app, next));
         --count;
     }
 
@@ -597,7 +651,6 @@ static void move_page_down(AppState *app, int selecting)
 static void handle_extended_key(AppState *app, int key)
 {
     int selecting = shift_is_down();
-    DocPos old_pos;
     char ch;
 
     switch (key) {
@@ -614,21 +667,21 @@ static void handle_extended_key(AppState *app, int key)
         move_right(app, selecting);
         break;
     case 71:
-        old_pos = app->cursor_pos;
         update_selection_after_move(app, selecting);
-        app->cursor_pos = line_start_before(app, app->cursor_pos);
-        mark_selection_motion_dirty(app, old_pos);
+        app->cursor_pos = app->cursor_line_start;
+        mark_selection_motion_dirty(app, app->cursor_line_start,
+                                    app->cursor_line_next);
         break;
     case 79:
-        old_pos = app->cursor_pos;
         update_selection_after_move(app, selecting);
-        app->cursor_pos = next_line_start(app, app->cursor_pos);
+        app->cursor_pos = app->cursor_line_next;
         if (app->cursor_pos > 0 &&
             byte_at(app, app->cursor_pos - 1, &ch) &&
             ch == '\n') {
             --app->cursor_pos;
         }
-        mark_selection_motion_dirty(app, old_pos);
+        mark_selection_motion_dirty(app, app->cursor_line_start,
+                                    app->cursor_line_next);
         break;
     case 73:
         move_page_up(app, selecting);
@@ -669,6 +722,7 @@ void editor_init(AppState *app)
     strcpy(app->message, "Ready");
     doc_insert(&app->doc, 0, welcome, strlen(welcome));
     app->cursor_pos = doc_len(&app->doc);
+    find_cursor_line(app);
     app->sel_anchor = app->cursor_pos;
     app->view_top = 0;
     app->dirty_start = 0;
