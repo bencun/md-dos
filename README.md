@@ -12,7 +12,7 @@ I have an Amstrad ALT-386SX 16MHz with 4MB of RAM that has a great keyboard that
 ## Hardware/emulation
 
 Tested:
-- on the aforementioned 386SX 16MHz/4MM
+- on the aforementioned 386SX 16MHz/4MB
 - on a Pentium MMX in Windows 98's DOS mode
 - in Dosbox-X with 1MB memory limit in development
 
