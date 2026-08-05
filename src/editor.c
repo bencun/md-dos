@@ -298,6 +298,14 @@ static DocPos selected_line_range_end(AppState *app)
     return next_line_start(app, app->cursor_pos);
 }
 
+static int line_is_empty(AppState *app, DocPos pos)
+{
+    char ch;
+
+    return pos >= doc_length(app) ||
+           (byte_at(app, pos, &ch) && ch == '\n');
+}
+
 static void toggle_heading(AppState *app, unsigned target_level)
 {
     DocPos start = selected_line_range_start(app);
@@ -308,6 +316,9 @@ static void toggle_heading(AppState *app, unsigned target_level)
     unsigned target_len;
     char marker[5];
     int remove_only = 0;
+    int empty_current = !has_selection(app) && line_is_empty(app, start);
+    int process_terminal_empty = empty_current && start == doc_length(app);
+    int inserted_on_empty = 0;
 
     marker_len = heading_marker_len(app, start, &level);
     if (marker_len != 0 && level == target_level) {
@@ -321,7 +332,8 @@ static void toggle_heading(AppState *app, unsigned target_level)
     marker[target_level + 1] = '\0';
     target_len = target_level + 1;
 
-    while (pos < end && pos < doc_length(app)) {
+    while ((pos < end && pos < doc_length(app)) || process_terminal_empty) {
+        process_terminal_empty = 0;
         marker_len = heading_marker_len(app, pos, &level);
         if (marker_len != 0) {
             if (!delete_bytes(app, pos, marker_len)) {
@@ -333,13 +345,16 @@ static void toggle_heading(AppState *app, unsigned target_level)
             if (!insert_bytes(app, pos, marker, target_len)) {
                 break;
             }
+            if (empty_current && pos == start) {
+                inserted_on_empty = 1;
+            }
             pos += target_len;
             end += target_len;
         }
         pos = next_line_start(app, pos);
     }
 
-    app->cursor_pos = start;
+    app->cursor_pos = inserted_on_empty ? start + target_len : start;
     find_cursor_line(app);
     app->selection_active = 0;
     mark_content_dirty(app, 0);
@@ -364,8 +379,12 @@ static void toggle_list(AppState *app)
     DocPos end = selected_line_range_end(app);
     DocPos pos = start;
     int remove_only = line_has_list_marker(app, start);
+    int empty_current = !has_selection(app) && line_is_empty(app, start);
+    int process_terminal_empty = empty_current && start == doc_length(app);
+    int inserted_on_empty = 0;
 
-    while (pos < end && pos < doc_length(app)) {
+    while ((pos < end && pos < doc_length(app)) || process_terminal_empty) {
+        process_terminal_empty = 0;
         if (line_has_list_marker(app, pos)) {
             if (!delete_bytes(app, pos, 2)) {
                 break;
@@ -375,13 +394,16 @@ static void toggle_list(AppState *app)
             if (!insert_bytes(app, pos, "- ", 2)) {
                 break;
             }
+            if (empty_current && pos == start) {
+                inserted_on_empty = 1;
+            }
             pos += 2;
             end += 2;
         }
         pos = next_line_start(app, pos);
     }
 
-    app->cursor_pos = start;
+    app->cursor_pos = inserted_on_empty ? start + 2 : start;
     find_cursor_line(app);
     app->selection_active = 0;
     mark_content_dirty(app, 0);
