@@ -33,6 +33,7 @@ Implemented now:
 - The retained graphics mode uses VGA mode 12h, 640x480, 16 colors, with a direct planar glyph blitter as an 80x40 fixed character grid using 8x12 cells.
 - The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
+- Frame-based keyboard input: after each action and redraw, pending BIOS keyboard events are discarded so typematic repeats or keys entered during a slow operation are not replayed as a backlog.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 - Interactive runs through `scripts/run.sh` use `dosbox-x/run-286.conf`, limiting DOSBox-X to 1 MB with XMS, EMS, and UMB disabled to approximate a constrained 286-class runtime. Build scripts do not use this profile.
 

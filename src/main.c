@@ -3,6 +3,7 @@
 #include "fileio.h"
 #include "screen.h"
 
+#include <conio.h>
 #include <dos.h>
 #include <string.h>
 
@@ -16,6 +17,18 @@ static void read_key(int *ascii, int *scan)
     int86(0x16, &regs, &regs);
     *ascii = regs.h.al;
     *scan = regs.h.ah;
+}
+
+static void discard_pending_keys(void)
+{
+    int key;
+
+    while (kbhit()) {
+        key = getch();
+        if (key == 0 || key == 0xe0) {
+            getch();
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -53,6 +66,8 @@ int main(int argc, char **argv)
         } else {
             screen_place_cursor(&app);
         }
+
+        discard_pending_keys();
     }
 
     screen_set_mode_80x25();
