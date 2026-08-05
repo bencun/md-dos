@@ -602,9 +602,10 @@ void dialog_read_event(Dialog *dialog, DialogEvent *event)
         event->type = DIALOG_EVENT_CANCEL;
         return;
     }
-    if (event->ascii == 9) {
+    if (event->ascii == 9 ||
+        (event->ascii == 0 && event->scan == 0x0f)) {
         old_focus = dialog->focus;
-        move_focus(dialog, shifted ? -1 : 1);
+        move_focus(dialog, (shifted || event->ascii == 0) ? -1 : 1);
         redraw_focus_change(dialog, old_focus);
         return;
     }

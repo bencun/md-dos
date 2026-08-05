@@ -26,7 +26,7 @@ Implemented now:
 - Separate sorted file and directory list boxes, parent-folder navigation, and drive paths.
 - Save overwrite confirmation, unsaved-change confirmation, and modal filesystem errors.
 - Startup auto-loads `C:\TEST.MD` when present.
-- Selection with Shift+Arrow.
+- Selection with Shift+Arrow and word selection with Ctrl+Shift+Left/Right.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
 - Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
@@ -53,6 +53,8 @@ Current key bindings:
 | Ctrl+S | Open the save dialog |
 | Ctrl+M | Hidden experimental toggle for retained graphics mode |
 | Shift+Arrow | Select text |
+| Ctrl+Left/Right | Move by one word |
+| Ctrl+Shift+Left/Right | Extend or reduce selection by one word |
 | Page Up | Scroll up by about 80% of the editor viewport |
 | Page Down | Scroll down by about 80% of the editor viewport |
 | Esc | Exit |
@@ -475,7 +477,7 @@ Implemented scope:
 - Support basic insertion, deletion, Enter, Backspace, and Tab.
 - Support arrow keys, Home, End, and Delete.
 - Support Page Up and Page Down partial-page scrolling.
-- Support Shift+Arrow text selection.
+- Support Shift+Arrow text selection and Ctrl+Shift+Left/Right word selection.
 - Save with Ctrl+S.
 - Load with Ctrl+L.
 - Retain the hidden Ctrl+M text/graphics rendering toggle for experiments.

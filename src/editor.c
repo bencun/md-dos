@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define SHIFT_MASK 0x03
+#define CTRL_MASK 0x04
 #define GRAPHICS_ROWS_FOR_PAGE 40
 
 static DocPos doc_length(AppState *app)
@@ -45,13 +46,13 @@ static void find_cursor_line(AppState *app)
     set_cursor_line(app, start, next_line_start(app, start));
 }
 
-static int shift_is_down(void)
+static unsigned keyboard_flags(void)
 {
     union REGS regs;
 
     regs.h.ah = 0x02;
     int86(0x16, &regs, &regs);
-    return (regs.h.al & SHIFT_MASK) != 0;
+    return regs.h.al;
 }
 
 static int has_selection(const AppState *app)
@@ -120,6 +121,16 @@ static int is_inline_marker_char(char ch)
 static int byte_at(AppState *app, DocPos pos, char *ch)
 {
     return doc_get_byte(&app->doc, pos, ch);
+}
+
+static int is_word_byte(char ch)
+{
+    unsigned char value = (unsigned char)ch;
+
+    return (value >= 'A' && value <= 'Z') ||
+           (value >= 'a' && value <= 'z') ||
+           (value >= '0' && value <= '9') ||
+           value == '_' || value >= 0x80;
 }
 
 static void clear_selection(AppState *app)
@@ -542,6 +553,50 @@ static void move_right(AppState *app, int selecting)
     mark_selection_motion_dirty(app, old_line_start, old_line_next);
 }
 
+static void move_word_left(AppState *app, int selecting)
+{
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
+    DocPos pos = app->cursor_pos;
+    char ch;
+
+    update_selection_after_move(app, selecting);
+    while (pos > 0 && byte_at(app, pos - 1, &ch) && !is_word_byte(ch)) {
+        --pos;
+    }
+    while (pos > 0 && byte_at(app, pos - 1, &ch) && is_word_byte(ch)) {
+        --pos;
+    }
+    app->cursor_pos = pos;
+    if (pos < old_line_start) {
+        find_cursor_line(app);
+    }
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
+}
+
+static void move_word_right(AppState *app, int selecting)
+{
+    DocPos old_line_start = app->cursor_line_start;
+    DocPos old_line_next = app->cursor_line_next;
+    DocPos length = doc_length(app);
+    DocPos pos = app->cursor_pos;
+    char ch;
+
+    update_selection_after_move(app, selecting);
+    while (pos < length && byte_at(app, pos, &ch) && is_word_byte(ch)) {
+        ++pos;
+    }
+    while (pos < length && byte_at(app, pos, &ch) && !is_word_byte(ch)) {
+        ++pos;
+    }
+    app->cursor_pos = pos;
+    if (pos > old_line_next ||
+        (pos == old_line_next && old_line_next < length)) {
+        find_cursor_line(app);
+    }
+    mark_selection_motion_dirty(app, old_line_start, old_line_next);
+}
+
 static void move_up(AppState *app, int selecting)
 {
     DocPos old_line_start = app->cursor_line_start;
@@ -650,7 +705,9 @@ static void move_page_down(AppState *app, int selecting)
 
 static void handle_extended_key(AppState *app, int key)
 {
-    int selecting = shift_is_down();
+    unsigned flags = keyboard_flags();
+    int selecting = (flags & SHIFT_MASK) != 0;
+    int control = (flags & CTRL_MASK) != 0;
     char ch;
 
     switch (key) {
@@ -661,10 +718,24 @@ static void handle_extended_key(AppState *app, int key)
         move_down(app, selecting);
         break;
     case 75:
-        move_left(app, selecting);
+        if (control) {
+            move_word_left(app, selecting);
+        } else {
+            move_left(app, selecting);
+        }
         break;
     case 77:
-        move_right(app, selecting);
+        if (control) {
+            move_word_right(app, selecting);
+        } else {
+            move_right(app, selecting);
+        }
+        break;
+    case 0x73:
+        move_word_left(app, selecting);
+        break;
+    case 0x74:
+        move_word_right(app, selecting);
         break;
     case 71:
         update_selection_after_move(app, selecting);
