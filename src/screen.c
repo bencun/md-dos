@@ -40,11 +40,13 @@ static void fill_row(int row, int attr)
 static void draw_padded(int row, int col, const char *text, int width, int attr)
 {
     int i;
+    int ended = 0;
 
     for (i = 0; i < width; ++i) {
-        if (text[i] != '\0') {
+        if (!ended && text[i] != '\0') {
             write_char_attr(row, col + i, text[i], attr);
         } else {
+            ended = 1;
             write_char_attr(row, col + i, ' ', attr);
         }
     }
@@ -147,6 +149,34 @@ static void draw_editor(const AppState *app)
     }
 }
 
+static void draw_editor_line_at_row(const AppState *app, int row)
+{
+    unsigned pos = app->view_top;
+    int scan_row = EDIT_TOP_ROW;
+    int col;
+
+    while (scan_row < row && pos < app->text_len) {
+        while (pos < app->text_len && app->text_buf[pos] != '\n') {
+            ++pos;
+        }
+        if (pos < app->text_len && app->text_buf[pos] == '\n') {
+            ++pos;
+        }
+        ++scan_row;
+    }
+
+    fill_row(row, 0x17);
+
+    col = 0;
+    while (pos < app->text_len &&
+           app->text_buf[pos] != '\n' &&
+           col < SCREEN_COLS) {
+        write_char_attr(row, col + 1, app->text_buf[pos], 0x17);
+        ++pos;
+        ++col;
+    }
+}
+
 void screen_set_mode_80x25(void)
 {
     union REGS regs;
@@ -203,4 +233,30 @@ void screen_redraw(AppState *app)
     draw_status(app);
     screen_place_cursor(app);
     app->screen_dirty = 0;
+    app->line_dirty = 0;
+    app->status_dirty = 0;
+}
+
+void screen_redraw_cursor_line(AppState *app)
+{
+    int row;
+
+    screen_ensure_cursor_visible(app);
+    row = cursor_row_from_view(app);
+
+    if (row >= EDIT_TOP_ROW && row < STATUS_ROW) {
+        draw_editor_line_at_row(app, row);
+    } else {
+        draw_editor(app);
+    }
+
+    screen_place_cursor(app);
+    app->line_dirty = 0;
+}
+
+void screen_redraw_status(AppState *app)
+{
+    draw_status(app);
+    screen_place_cursor(app);
+    app->status_dirty = 0;
 }

@@ -12,6 +12,7 @@ void file_load(AppState *app)
     if (fp == NULL) {
         strcpy(app->message, "Load failed");
         app->screen_dirty = 1;
+        app->status_dirty = 0;
         return;
     }
 
@@ -23,6 +24,7 @@ void file_load(AppState *app)
     app->cursor_pos = 0;
     app->view_top = 0;
     app->dirty = 0;
+    app->status_dirty = 0;
 
     if (n >= TEXT_CAP - 1) {
         strcpy(app->message, "Loaded truncated");
@@ -30,6 +32,7 @@ void file_load(AppState *app)
         strcpy(app->message, "Loaded");
     }
     app->screen_dirty = 1;
+    app->status_dirty = 0;
 }
 
 void file_save(AppState *app)
@@ -41,6 +44,7 @@ void file_save(AppState *app)
     if (fp == NULL) {
         strcpy(app->message, "Save failed");
         app->screen_dirty = 1;
+        app->status_dirty = 0;
         return;
     }
 
@@ -54,4 +58,5 @@ void file_save(AppState *app)
         strcpy(app->message, "Save incomplete");
     }
     app->screen_dirty = 1;
+    app->status_dirty = 0;
 }

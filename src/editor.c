@@ -57,7 +57,7 @@ static unsigned previous_line_start(const AppState *app, unsigned pos)
     return line_start_before(app, start - 1);
 }
 
-static void insert_char(AppState *app, char ch)
+static void insert_char(AppState *app, char ch, int full_redraw)
 {
     if (app->text_len >= TEXT_CAP - 1) {
         return;
@@ -70,8 +70,15 @@ static void insert_char(AppState *app, char ch)
     ++app->text_len;
     ++app->cursor_pos;
     app->text_buf[app->text_len] = '\0';
+    if (!app->dirty) {
+        app->status_dirty = 1;
+    }
     app->dirty = 1;
-    app->screen_dirty = 1;
+    if (full_redraw) {
+        app->screen_dirty = 1;
+    } else {
+        app->line_dirty = 1;
+    }
 }
 
 static void backspace_char(AppState *app)
@@ -86,8 +93,11 @@ static void backspace_char(AppState *app)
     --app->cursor_pos;
     --app->text_len;
     app->text_buf[app->text_len] = '\0';
+    if (!app->dirty) {
+        app->status_dirty = 1;
+    }
     app->dirty = 1;
-    app->screen_dirty = 1;
+    app->line_dirty = 1;
 }
 
 static void delete_char(AppState *app)
@@ -101,8 +111,11 @@ static void delete_char(AppState *app)
             app->text_len - app->cursor_pos - 1);
     --app->text_len;
     app->text_buf[app->text_len] = '\0';
+    if (!app->dirty) {
+        app->status_dirty = 1;
+    }
     app->dirty = 1;
-    app->screen_dirty = 1;
+    app->line_dirty = 1;
 }
 
 static void insert_markup_pair(AppState *app, const char *left, const char *right)
@@ -111,10 +124,10 @@ static void insert_markup_pair(AppState *app, const char *left, const char *righ
     unsigned start = app->cursor_pos;
 
     for (p = left; *p != '\0'; ++p) {
-        insert_char(app, *p);
+        insert_char(app, *p, 0);
     }
     for (p = right; *p != '\0'; ++p) {
-        insert_char(app, *p);
+        insert_char(app, *p, 0);
     }
 
     app->cursor_pos = start + strlen(left);
@@ -126,7 +139,7 @@ static void insert_line_prefix(AppState *app, const char *prefix)
 
     app->cursor_pos = line_start_before(app, app->cursor_pos);
     for (p = prefix; *p != '\0'; ++p) {
-        insert_char(app, *p);
+        insert_char(app, *p, 1);
     }
 }
 
@@ -228,6 +241,8 @@ void editor_init(AppState *app)
     app->running = 1;
     app->dirty = 0;
     app->screen_dirty = 1;
+    app->line_dirty = 0;
+    app->status_dirty = 0;
 }
 
 void editor_handle_key(AppState *app, int key)
@@ -245,7 +260,7 @@ void editor_handle_key(AppState *app, int key)
         backspace_char(app);
         break;
     case 13:
-        insert_char(app, '\n');
+        insert_char(app, '\n', 1);
         break;
     case 2:
         insert_markup_pair(app, "**", "**");
@@ -258,7 +273,7 @@ void editor_handle_key(AppState *app, int key)
         break;
     default:
         if (key >= 32 && key <= 126) {
-            insert_char(app, (char)key);
+            insert_char(app, (char)key, 0);
         }
         break;
     }

@@ -12,6 +12,9 @@ if not exist C:\SRC\MDDOS\MAIN.C goto no_source
 
 cd \SRC\MDDOS
 
+if exist C:\TEST.MD del C:\TEST.MD
+if exist C:\SRC\MDDOS\TEST.MD copy C:\SRC\MDDOS\TEST.MD C:\TEST.MD >NUL
+
 wcl -q -bt=dos -ml -2 -fe=C:\BUILD\MDDOS.EXE MAIN.C EDITOR.C SCREEN.C FILEIO.C
 if errorlevel 1 goto build_failed
 

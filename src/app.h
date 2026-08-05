@@ -20,6 +20,8 @@ typedef struct AppState {
     int running;
     int dirty;
     int screen_dirty;
+    int line_dirty;
+    int status_dirty;
 } AppState;
 
 #endif
