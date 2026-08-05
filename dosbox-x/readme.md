@@ -1,0 +1,1 @@
+Put dosbox-x here (executable should be in the root of this folder)
