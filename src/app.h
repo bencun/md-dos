@@ -16,12 +16,14 @@ typedef struct AppState {
     char message[MESSAGE_CAP];
     unsigned text_len;
     unsigned cursor_pos;
+    unsigned sel_anchor;
     unsigned view_top;
     int running;
     int dirty;
     int screen_dirty;
     int line_dirty;
     int status_dirty;
+    int selection_active;
 } AppState;
 
 #endif

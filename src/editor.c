@@ -3,7 +3,10 @@
 #include "fileio.h"
 
 #include <conio.h>
+#include <dos.h>
 #include <string.h>
+
+#define SHIFT_MASK 0x03
 
 static unsigned line_start_before(const AppState *app, unsigned pos)
 {
@@ -27,6 +30,274 @@ static unsigned next_line_start(const AppState *app, unsigned pos)
 static unsigned line_col(const AppState *app, unsigned pos)
 {
     return pos - line_start_before(app, pos);
+}
+
+static int shift_is_down(void)
+{
+    union REGS regs;
+
+    regs.h.ah = 0x02;
+    int86(0x16, &regs, &regs);
+    return (regs.h.al & SHIFT_MASK) != 0;
+}
+
+static int has_selection(const AppState *app)
+{
+    return app->selection_active && app->sel_anchor != app->cursor_pos;
+}
+
+static unsigned selection_start(const AppState *app)
+{
+    return app->sel_anchor < app->cursor_pos ? app->sel_anchor : app->cursor_pos;
+}
+
+static unsigned selection_end(const AppState *app)
+{
+    return app->sel_anchor > app->cursor_pos ? app->sel_anchor : app->cursor_pos;
+}
+
+static void mark_content_dirty(AppState *app, int full_redraw)
+{
+    if (!app->dirty) {
+        app->status_dirty = 1;
+    }
+    app->dirty = 1;
+    if (full_redraw) {
+        app->screen_dirty = 1;
+    } else {
+        app->line_dirty = 1;
+    }
+}
+
+static void clear_selection(AppState *app)
+{
+    if (app->selection_active) {
+        app->selection_active = 0;
+        app->screen_dirty = 1;
+    }
+}
+
+static void update_selection_after_move(AppState *app, int selecting)
+{
+    if (selecting) {
+        if (!app->selection_active) {
+            app->sel_anchor = app->cursor_pos;
+            app->selection_active = 1;
+        }
+    } else {
+        clear_selection(app);
+    }
+}
+
+static void delete_range(AppState *app, unsigned start, unsigned end, int full_redraw)
+{
+    if (start >= end || end > app->text_len) {
+        return;
+    }
+
+    memmove(&app->text_buf[start],
+            &app->text_buf[end],
+            app->text_len - end);
+    app->text_len -= end - start;
+    app->cursor_pos = start;
+    app->text_buf[app->text_len] = '\0';
+    app->selection_active = 0;
+    mark_content_dirty(app, full_redraw);
+}
+
+static void insert_bytes(AppState *app, unsigned pos, const char *text, unsigned len)
+{
+    if (len == 0 || app->text_len + len >= TEXT_CAP) {
+        return;
+    }
+
+    memmove(&app->text_buf[pos + len],
+            &app->text_buf[pos],
+            app->text_len - pos);
+    memcpy(&app->text_buf[pos], text, len);
+    app->text_len += len;
+    app->text_buf[app->text_len] = '\0';
+}
+
+static void delete_bytes(AppState *app, unsigned pos, unsigned len)
+{
+    if (len == 0 || pos + len > app->text_len) {
+        return;
+    }
+
+    memmove(&app->text_buf[pos],
+            &app->text_buf[pos + len],
+            app->text_len - pos - len);
+    app->text_len -= len;
+    app->text_buf[app->text_len] = '\0';
+}
+
+static void insert_markup_pair(AppState *app, const char *left, const char *right);
+
+static int bytes_equal(const char *a, const char *b, unsigned len)
+{
+    return memcmp(a, b, len) == 0;
+}
+
+static void toggle_inline_marker(AppState *app, const char *marker)
+{
+    unsigned marker_len = strlen(marker);
+    unsigned start;
+    unsigned end;
+
+    if (!has_selection(app)) {
+        insert_markup_pair(app, marker, marker);
+        return;
+    }
+
+    start = selection_start(app);
+    end = selection_end(app);
+
+    if (start >= marker_len &&
+        end + marker_len <= app->text_len &&
+        bytes_equal(&app->text_buf[start - marker_len], marker, marker_len) &&
+        bytes_equal(&app->text_buf[end], marker, marker_len)) {
+        delete_bytes(app, end, marker_len);
+        delete_bytes(app, start - marker_len, marker_len);
+        app->sel_anchor = start - marker_len;
+        app->cursor_pos = end - marker_len;
+    } else {
+        if (app->text_len + (marker_len * 2) >= TEXT_CAP) {
+            return;
+        }
+        insert_bytes(app, end, marker, marker_len);
+        insert_bytes(app, start, marker, marker_len);
+        app->sel_anchor = start + marker_len;
+        app->cursor_pos = end + marker_len;
+    }
+
+    app->selection_active = 1;
+    mark_content_dirty(app, 1);
+}
+
+static unsigned heading_marker_len(const AppState *app,
+                                   unsigned pos,
+                                   unsigned *level)
+{
+    unsigned count = 0;
+
+    while (pos + count < app->text_len &&
+           app->text_buf[pos + count] == '#' &&
+           count < 6) {
+        ++count;
+    }
+
+    if (count > 0 &&
+        pos + count < app->text_len &&
+        app->text_buf[pos + count] == ' ') {
+        *level = count;
+        return count + 1;
+    }
+
+    *level = 0;
+    return 0;
+}
+
+static unsigned selected_line_range_start(const AppState *app)
+{
+    if (has_selection(app)) {
+        return line_start_before(app, selection_start(app));
+    }
+    return line_start_before(app, app->cursor_pos);
+}
+
+static unsigned selected_line_range_end(const AppState *app)
+{
+    unsigned end;
+
+    if (has_selection(app)) {
+        end = selection_end(app);
+        if (end > 0 && app->text_buf[end - 1] == '\n') {
+            --end;
+        }
+        return next_line_start(app, end);
+    }
+
+    return next_line_start(app, app->cursor_pos);
+}
+
+static void toggle_heading(AppState *app, unsigned target_level)
+{
+    unsigned start = selected_line_range_start(app);
+    unsigned end = selected_line_range_end(app);
+    unsigned pos = start;
+    unsigned level;
+    unsigned marker_len;
+    unsigned target_len;
+    char marker[5];
+    int remove_only = 0;
+
+    marker_len = heading_marker_len(app, start, &level);
+    if (marker_len != 0 && level == target_level) {
+        remove_only = 1;
+    }
+
+    marker[0] = '#';
+    marker[1] = '#';
+    marker[2] = '#';
+    marker[target_level] = ' ';
+    marker[target_level + 1] = '\0';
+    target_len = target_level + 1;
+
+    while (pos < end && pos < app->text_len) {
+        marker_len = heading_marker_len(app, pos, &level);
+        if (marker_len != 0) {
+            delete_bytes(app, pos, marker_len);
+            end -= marker_len;
+        }
+        if (!remove_only) {
+            if (app->text_len + target_len >= TEXT_CAP) {
+                break;
+            }
+            insert_bytes(app, pos, marker, target_len);
+            pos += target_len;
+            end += target_len;
+        }
+        pos = next_line_start(app, pos);
+    }
+
+    app->cursor_pos = start;
+    app->selection_active = 0;
+    mark_content_dirty(app, 1);
+}
+
+static int line_has_list_marker(const AppState *app, unsigned pos)
+{
+    return pos + 1 < app->text_len &&
+           app->text_buf[pos] == '-' &&
+           app->text_buf[pos + 1] == ' ';
+}
+
+static void toggle_list(AppState *app)
+{
+    unsigned start = selected_line_range_start(app);
+    unsigned end = selected_line_range_end(app);
+    unsigned pos = start;
+    int remove_only = line_has_list_marker(app, start);
+
+    while (pos < end && pos < app->text_len) {
+        if (line_has_list_marker(app, pos)) {
+            delete_bytes(app, pos, 2);
+            end -= 2;
+        } else if (!remove_only) {
+            if (app->text_len + 2 >= TEXT_CAP) {
+                break;
+            }
+            insert_bytes(app, pos, "- ", 2);
+            pos += 2;
+            end += 2;
+        }
+        pos = next_line_start(app, pos);
+    }
+
+    app->cursor_pos = start;
+    app->selection_active = 0;
+    mark_content_dirty(app, 1);
 }
 
 static unsigned move_to_col(const AppState *app,
@@ -59,6 +330,11 @@ static unsigned previous_line_start(const AppState *app, unsigned pos)
 
 static void insert_char(AppState *app, char ch, int full_redraw)
 {
+    if (has_selection(app)) {
+        full_redraw = 1;
+        delete_range(app, selection_start(app), selection_end(app), full_redraw);
+    }
+
     if (app->text_len >= TEXT_CAP - 1) {
         return;
     }
@@ -70,52 +346,52 @@ static void insert_char(AppState *app, char ch, int full_redraw)
     ++app->text_len;
     ++app->cursor_pos;
     app->text_buf[app->text_len] = '\0';
-    if (!app->dirty) {
-        app->status_dirty = 1;
-    }
-    app->dirty = 1;
-    if (full_redraw) {
-        app->screen_dirty = 1;
-    } else {
-        app->line_dirty = 1;
-    }
+    mark_content_dirty(app, full_redraw);
 }
 
 static void backspace_char(AppState *app)
 {
+    int full_redraw;
+
+    if (has_selection(app)) {
+        delete_range(app, selection_start(app), selection_end(app), 1);
+        return;
+    }
+
     if (app->cursor_pos == 0) {
         return;
     }
 
+    full_redraw = app->text_buf[app->cursor_pos - 1] == '\n';
     memmove(&app->text_buf[app->cursor_pos - 1],
             &app->text_buf[app->cursor_pos],
             app->text_len - app->cursor_pos);
     --app->cursor_pos;
     --app->text_len;
     app->text_buf[app->text_len] = '\0';
-    if (!app->dirty) {
-        app->status_dirty = 1;
-    }
-    app->dirty = 1;
-    app->line_dirty = 1;
+    mark_content_dirty(app, full_redraw);
 }
 
 static void delete_char(AppState *app)
 {
+    int full_redraw;
+
+    if (has_selection(app)) {
+        delete_range(app, selection_start(app), selection_end(app), 1);
+        return;
+    }
+
     if (app->cursor_pos >= app->text_len) {
         return;
     }
 
+    full_redraw = app->text_buf[app->cursor_pos] == '\n';
     memmove(&app->text_buf[app->cursor_pos],
             &app->text_buf[app->cursor_pos + 1],
             app->text_len - app->cursor_pos - 1);
     --app->text_len;
     app->text_buf[app->text_len] = '\0';
-    if (!app->dirty) {
-        app->status_dirty = 1;
-    }
-    app->dirty = 1;
-    app->line_dirty = 1;
+    mark_content_dirty(app, full_redraw);
 }
 
 static void insert_markup_pair(AppState *app, const char *left, const char *right)
@@ -133,72 +409,80 @@ static void insert_markup_pair(AppState *app, const char *left, const char *righ
     app->cursor_pos = start + strlen(left);
 }
 
-static void insert_line_prefix(AppState *app, const char *prefix)
+static void move_left(AppState *app, int selecting)
 {
-    const char *p;
-
-    app->cursor_pos = line_start_before(app, app->cursor_pos);
-    for (p = prefix; *p != '\0'; ++p) {
-        insert_char(app, *p, 1);
-    }
-}
-
-static void move_left(AppState *app)
-{
+    update_selection_after_move(app, selecting);
     if (app->cursor_pos > 0) {
         --app->cursor_pos;
     }
+    app->screen_dirty = app->selection_active ? 1 : app->screen_dirty;
 }
 
-static void move_right(AppState *app)
+static void move_right(AppState *app, int selecting)
 {
+    update_selection_after_move(app, selecting);
     if (app->cursor_pos < app->text_len) {
         ++app->cursor_pos;
     }
+    app->screen_dirty = app->selection_active ? 1 : app->screen_dirty;
 }
 
-static void move_up(AppState *app)
+static void move_up(AppState *app, int selecting)
 {
     unsigned col = line_col(app, app->cursor_pos);
     unsigned prev = previous_line_start(app, app->cursor_pos);
 
+    update_selection_after_move(app, selecting);
     if (prev != line_start_before(app, app->cursor_pos)) {
         app->cursor_pos = move_to_col(app, prev, col);
     }
+    app->screen_dirty = app->selection_active ? 1 : app->screen_dirty;
 }
 
-static void move_down(AppState *app)
+static void move_down(AppState *app, int selecting)
 {
     unsigned col = line_col(app, app->cursor_pos);
     unsigned next = next_line_start(app, app->cursor_pos);
 
+    update_selection_after_move(app, selecting);
     if (next != app->cursor_pos && next < app->text_len) {
         app->cursor_pos = move_to_col(app, next, col);
     }
+    app->screen_dirty = app->selection_active ? 1 : app->screen_dirty;
 }
 
 static void handle_extended_key(AppState *app, int key)
 {
+    int selecting = shift_is_down();
+
     switch (key) {
     case 72:
-        move_up(app);
+        move_up(app, selecting);
         break;
     case 80:
-        move_down(app);
+        move_down(app, selecting);
         break;
     case 75:
-        move_left(app);
+        move_left(app, selecting);
         break;
     case 77:
-        move_right(app);
+        move_right(app, selecting);
         break;
     case 71:
+        update_selection_after_move(app, selecting);
         app->cursor_pos = line_start_before(app, app->cursor_pos);
+        if (app->selection_active) {
+            app->screen_dirty = 1;
+        }
         break;
     case 79:
+        update_selection_after_move(app, selecting);
         app->cursor_pos = next_line_start(app, app->cursor_pos);
         if (app->cursor_pos > 0 && app->text_buf[app->cursor_pos - 1] == '\n') {
             --app->cursor_pos;
+        }
+        if (app->selection_active) {
+            app->screen_dirty = 1;
         }
         break;
     case 83:
@@ -211,16 +495,16 @@ static void handle_extended_key(AppState *app, int key)
         file_save(app);
         break;
     case 61:
-        insert_line_prefix(app, "# ");
+        toggle_heading(app, 1);
         break;
     case 62:
-        insert_line_prefix(app, "## ");
+        toggle_heading(app, 2);
         break;
     case 63:
-        insert_line_prefix(app, "### ");
+        toggle_heading(app, 3);
         break;
     case 64:
-        insert_line_prefix(app, "- ");
+        toggle_list(app);
         break;
     default:
         break;
@@ -237,12 +521,14 @@ void editor_init(AppState *app)
            "F1 loads TEST.MD. F2 saves TEST.MD.\n");
     app->text_len = strlen(app->text_buf);
     app->cursor_pos = app->text_len;
+    app->sel_anchor = app->cursor_pos;
     app->view_top = 0;
     app->running = 1;
     app->dirty = 0;
     app->screen_dirty = 1;
     app->line_dirty = 0;
     app->status_dirty = 0;
+    app->selection_active = 0;
 }
 
 void editor_handle_key(AppState *app, int key)
@@ -263,13 +549,13 @@ void editor_handle_key(AppState *app, int key)
         insert_char(app, '\n', 1);
         break;
     case 2:
-        insert_markup_pair(app, "**", "**");
+        toggle_inline_marker(app, "**");
         break;
     case 9:
-        insert_markup_pair(app, "*", "*");
+        toggle_inline_marker(app, "*");
         break;
     case 12:
-        insert_line_prefix(app, "- ");
+        toggle_list(app);
         break;
     default:
         if (key >= 32 && key <= 126) {

@@ -22,8 +22,10 @@ void file_load(AppState *app)
     app->text_len = (unsigned)n;
     app->text_buf[app->text_len] = '\0';
     app->cursor_pos = 0;
+    app->sel_anchor = 0;
     app->view_top = 0;
     app->dirty = 0;
+    app->selection_active = 0;
     app->status_dirty = 0;
 
     if (n >= TEXT_CAP - 1) {

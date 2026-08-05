@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-repo_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 dosbox_app="$repo_root/dosbox-x/dosbox-x.app/Contents/MacOS/dosbox-x"
 mount_c="$repo_root/mount/c"
 exe="$mount_c/build/MDDOS.EXE"
@@ -15,7 +15,7 @@ fi
 if [ ! -f "$exe" ]; then
     echo "Built executable not found:"
     echo "  $exe"
-    echo "Run ./build.sh first."
+    echo "Run scripts/build.sh first."
     exit 1
 fi
 

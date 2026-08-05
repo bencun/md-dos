@@ -87,6 +87,26 @@ static unsigned line_col(const AppState *app, unsigned pos)
     return pos - line_start_before(app, pos);
 }
 
+static int pos_is_selected(const AppState *app, unsigned pos)
+{
+    unsigned start;
+    unsigned end;
+
+    if (!app->selection_active || app->sel_anchor == app->cursor_pos) {
+        return 0;
+    }
+
+    if (app->sel_anchor < app->cursor_pos) {
+        start = app->sel_anchor;
+        end = app->cursor_pos;
+    } else {
+        start = app->cursor_pos;
+        end = app->sel_anchor;
+    }
+
+    return pos >= start && pos < end;
+}
+
 static int cursor_row_from_view(const AppState *app)
 {
     unsigned pos = app->view_top;
@@ -134,7 +154,8 @@ static void draw_editor(const AppState *app)
         while (pos < app->text_len &&
                app->text_buf[pos] != '\n' &&
                col < SCREEN_COLS) {
-            write_char_attr(row, col + 1, app->text_buf[pos], 0x17);
+            write_char_attr(row, col + 1, app->text_buf[pos],
+                            pos_is_selected(app, pos) ? 0x71 : 0x17);
             ++pos;
             ++col;
         }
@@ -171,7 +192,8 @@ static void draw_editor_line_at_row(const AppState *app, int row)
     while (pos < app->text_len &&
            app->text_buf[pos] != '\n' &&
            col < SCREEN_COLS) {
-        write_char_attr(row, col + 1, app->text_buf[pos], 0x17);
+        write_char_attr(row, col + 1, app->text_buf[pos],
+                        pos_is_selected(app, pos) ? 0x71 : 0x17);
         ++pos;
         ++col;
     }
