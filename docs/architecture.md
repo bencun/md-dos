@@ -31,7 +31,7 @@ Implemented now:
 - Markdown syntax markers are dimmed rather than hidden in text mode.
 - Current graphics mode is VGA mode 12h, 640x480, 16 colors, using a direct planar glyph blitter as an 80x40 fixed character grid with 8x12 cells.
 - The current graphics renderer uses the BIOS 8x8 ROM font pointer and scales glyphs to 8x12; the next graphics milestone is a bundled bitmap font for consistent appearance.
-- Graphics mode maps the text-mode attributes to a graphics-specific palette so the document surface is black/dark text on a light background instead of the text-mode blue editor background.
+- Graphics mode maps the text-mode attributes to a graphics-specific palette so the document surface keeps a blue editor background with readable foreground colors.
 - Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 

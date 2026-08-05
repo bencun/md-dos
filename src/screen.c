@@ -138,21 +138,21 @@ static int graphics_attr(int attr)
 {
     switch (attr) {
     case 0x17:
-        return 0x70;
+        return 0x1f;
     case 0x18:
-        return 0x78;
+        return 0x17;
     case 0x1f:
-        return 0x71;
+        return 0x1e;
     case 0x1e:
-        return 0x74;
+        return 0x1b;
     case 0x1b:
-        return 0x75;
+        return 0x1d;
     case 0x1a:
         return 0x72;
     case 0x19:
-        return 0x78;
+        return 0x17;
     case 0x71:
-        return 0x1f;
+        return 0x70;
     default:
         return attr;
     }
