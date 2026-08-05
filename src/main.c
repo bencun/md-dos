@@ -54,8 +54,8 @@ int main(int argc, char **argv)
     if (argc > 1) {
         strncpy(app.filename, argv[1], FILENAME_CAP - 1);
         app.filename[FILENAME_CAP - 1] = '\0';
+        file_load(&app);
     }
-    file_load(&app);
     screen_redraw(&app);
 
     while (app.running) {

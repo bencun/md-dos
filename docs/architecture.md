@@ -25,7 +25,7 @@ Implemented now:
 - Modal DOS-style Open and Save dialogs with editable path/name fields.
 - Separate sorted file and directory list boxes, parent-folder navigation, and drive paths.
 - Save overwrite confirmation, unsaved-change confirmation, and modal filesystem errors.
-- Startup auto-loads `C:\TEST.MD` when present.
+- Startup creates an empty untitled document unless a filename argument is given.
 - Selection with Shift+Arrow and word selection with Ctrl+Shift+Left/Right.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
 - Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
@@ -478,7 +478,7 @@ Implemented scope:
 
 - Build as a 16-bit DOS `.EXE`.
 - Start in 80x25 color text mode.
-- Auto-load `TEST.MD` from the DOS `C:` drive when present.
+- Start with an empty untitled document, or load a command-line filename when given.
 - Support basic insertion, deletion, Enter, Backspace, and Tab.
 - Support arrow keys, Home, End, and Delete.
 - Support Page Up and Page Down partial-page scrolling.
@@ -547,7 +547,7 @@ mount/
     src/
       mddos/           generated source copy, ignored by git
 samples/
-  TEST.MD              tracked sample loaded by the app
+  TEST.MD              tracked manual test sample
 scripts/
   sync-to-mount.sh     copies src/ and samples/TEST.MD into mount/c
   build.sh             builds through DOSBox-X and Open Watcom

@@ -799,6 +799,9 @@ static const char *display_filename(const char *path)
 {
     const char *name = path;
 
+    if (path[0] == '\0') {
+        return "UNTITLED";
+    }
     while (*path != '\0') {
         if (*path == '\\' || *path == '/' || *path == ':') {
             name = path + 1;

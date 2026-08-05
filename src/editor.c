@@ -782,17 +782,11 @@ static void handle_extended_key(AppState *app, int key)
 
 void editor_init(AppState *app)
 {
-    static const char welcome[] =
-        "# Welcome to MD-DOS\n\n"
-        "Start typing Markdown here.\n\n"
-        "Ctrl+L opens a file. Ctrl+S saves to a file.\n";
-
     doc_init(&app->doc);
     doc_new(&app->doc);
-    strcpy(app->filename, "TEST.MD");
+    app->filename[0] = '\0';
     strcpy(app->message, "Ready");
-    doc_insert(&app->doc, 0, welcome, strlen(welcome));
-    app->cursor_pos = doc_len(&app->doc);
+    app->cursor_pos = 0;
     find_cursor_line(app);
     app->sel_anchor = app->cursor_pos;
     app->view_top = 0;
