@@ -1,6 +1,6 @@
 # MD-DOS
 
-A markdown editor for MS-DOS with syntax highlighting.
+A text editor for MS-DOS with markdown syntax highlighting.
 
 ## AI Usage
 Basically fully written with Codex.
