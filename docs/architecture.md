@@ -28,7 +28,9 @@ Implemented now:
 - Startup creates an empty untitled document unless a filename argument is given.
 - Selection with Shift+Arrow and word selection with Ctrl+Shift+Left/Right.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
-- Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
+- Text-mode visual Markdown styling for headings, nested bullet and ordered
+  lists, nested blockquotes, thematic breaks, fenced and indented code, inline
+  and reference links, backslash escapes, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
 - Markdown syntax markers are dimmed rather than hidden in text mode.
 - Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree and can still be toggled with Ctrl+M, but it is not part of the active product direction and should not be advertised in the UI.
@@ -128,12 +130,12 @@ at the document head. Page cache entries retain dirty pages and use an LRU
 replacement policy.
 
 The text renderer keeps a compact cache for the visible viewport: byte bounds,
-screen row, line height, and incoming inline-Markdown state for each displayed
+screen row, line height, and incoming block/inline Markdown state for each displayed
 line. Cursor line bounds are retained in `AppState`. As a result, horizontal
 cursor movement and Shift+Arrow selection do not rescan line boundaries, and a
 selection change redraws only the affected cached rows. Sequential scrolling
-reuses Markdown state from the previous viewport. Fallback state discovery uses
-bulk page reads rather than one document lookup per byte.
+reuses Markdown state from the previous viewport. Fallback state discovery scans
+at most one preceding 4 KB document-page window by line.
 
 Simple one-byte edits update visible line offsets in place. Structural edits
 such as newline changes or multi-line formatting invalidate and rebuild the
@@ -295,12 +297,14 @@ src/
   filedlg.c   DOS file/folder enumeration and Open/Save browser UI.
   filedlg.h
   main.c      Program entry and event loop.
+  markdown.c  Bounded-state block and inline syntax highlighter.
+  markdown.h
   editor.c    Cursor movement, selection, editing, key handling, Markdown toggles.
   editor.h
   fileio.c    Document load/save workflows and dialog integration.
   fileio.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
-              Also contains the current lightweight Markdown visual styling pass.
+              Maps Markdown style classes to text and graphics attributes.
   screen.h
 ```
 
@@ -383,6 +387,14 @@ Initial Markdown support:
 - Inline code
 - Basic emphasis
 - Horizontal rules
+- Inline and reference links
+- Backslash escapes
+
+The highlighter carries fence, quote, inline delimiter, and list continuation
+state between visible lines. List nesting retains up to eight indentation levels.
+Reference links are highlighted syntactically; labels are not resolved against a
+full-document reference map. This remains highlighting rather than a CommonMark
+AST or preview renderer.
 
 Markdown should be parsed incrementally enough for editing:
 
@@ -663,6 +675,6 @@ Until proven otherwise, use these defaults for implementation:
 - 80x25 text mode as the current implemented mode.
 - VGA mode 12h graphics-text retained as hidden experimental code only.
 - VGA 80x50 optional fast/dense text mode.
-- Fixed byte buffer for the current prototype; gap buffer plus line index as the next editor-core milestone.
-- Markdown syntax toggles first; lightweight Markdown rendering/styling next.
+- Disk-backed 4 KB document pages with an eight-page conventional-memory cache.
+- Bounded-state Markdown syntax highlighting without a full-document AST.
 - Separate page-style preview after the rich editor is usable.

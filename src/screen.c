@@ -1,5 +1,7 @@
 #include "screen.h"
 
+#include "markdown.h"
+
 #include <conio.h>
 #include <dos.h>
 #include <stdio.h>
@@ -16,6 +18,8 @@
 #define ATTR_QUOTE_MARKER 0x18
 #define ATTR_QUOTE_TEXT 0x19
 #define ATTR_RULE 0x18
+#define ATTR_LINK 0x1d
+#define ATTR_LINK_DEST 0x1a
 #define ATTR_SELECTION 0x71
 #define GRAPHICS_COLS 80
 #define GRAPHICS_ROWS 40
@@ -25,12 +29,6 @@
 #define VGA_PLANE_BYTES 38400
 #define GSTYLE_BOLD 1
 #define GSTYLE_ITALIC 2
-
-typedef struct MarkdownState {
-    int in_code;
-    int in_bold;
-    int in_italic;
-} MarkdownState;
 
 typedef struct LineRenderInfo {
     unsigned len;
@@ -60,7 +58,6 @@ static int view_cache_graphics = 0;
 static DocPos view_cache_top = 0;
 static DocPos view_cache_doc_len = 0;
 static unsigned long view_cache_revision = 0;
-static char inline_scan[512];
 static DocPos visibility_ring[GRAPHICS_ROWS];
 static unsigned short text_row_cells[SCREEN_COLS];
 
@@ -436,25 +433,6 @@ static int pos_is_selected(const AppState *app, DocPos pos)
     return pos >= start && pos < end;
 }
 
-static void set_attr_range(unsigned char *attrs,
-                           unsigned start,
-                           unsigned end,
-                           unsigned char attr)
-{
-    unsigned i;
-
-    if (start > SCREEN_COLS) {
-        return;
-    }
-    if (end > SCREEN_COLS) {
-        end = SCREEN_COLS;
-    }
-
-    for (i = start; i < end; ++i) {
-        attrs[i] = attr;
-    }
-}
-
 static int line_starts_with(const char *line, unsigned len, const char *prefix)
 {
     unsigned i = 0;
@@ -570,37 +548,51 @@ static int graphics_line_height_at(const AppState *app, DocPos pos)
     return graphics_line_height_for_info(&info);
 }
 
-static void scan_inline_byte(MarkdownState *state, char ch, char next)
+static int markdown_attr(unsigned char style)
 {
-    if (ch == '`') {
-        state->in_code = !state->in_code;
-        return;
-    }
-
-    if (!state->in_code && ch == '*' && next == '*') {
-        state->in_bold = !state->in_bold;
-        return;
-    }
-
-    if (!state->in_code && ch == '*') {
-        state->in_italic = !state->in_italic;
+    switch (style) {
+    case MD_STYLE_MARKUP:
+        return ATTR_MARKUP;
+    case MD_STYLE_HEADING1:
+        return ATTR_HEADING1;
+    case MD_STYLE_HEADING2:
+        return ATTR_HEADING2;
+    case MD_STYLE_HEADING3:
+        return ATTR_HEADING3;
+    case MD_STYLE_BOLD:
+        return ATTR_BOLD;
+    case MD_STYLE_ITALIC:
+        return ATTR_ITALIC;
+    case MD_STYLE_CODE:
+        return ATTR_CODE;
+    case MD_STYLE_LIST_MARKER:
+        return ATTR_LIST_MARKER;
+    case MD_STYLE_QUOTE_MARKER:
+        return ATTR_QUOTE_MARKER;
+    case MD_STYLE_QUOTE_TEXT:
+        return ATTR_QUOTE_TEXT;
+    case MD_STYLE_RULE:
+        return ATTR_RULE;
+    case MD_STYLE_LINK:
+        return ATTR_LINK;
+    case MD_STYLE_LINK_DEST:
+        return ATTR_LINK_DEST;
+    default:
+        return ATTR_EDIT;
     }
 }
 
-static void compute_inline_state_at(const AppState *app,
-                                    DocPos target_pos,
-                                    MarkdownState *state)
+static void compute_markdown_state_at(const AppState *app,
+                                      DocPos target_pos,
+                                      MarkdownState *state)
 {
+    char line[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
     DocPos pos;
-    unsigned count;
-    unsigned i;
-    char ch;
-    char next;
+    DocPos next;
+    unsigned len;
 
-    state->in_code = 0;
-    state->in_bold = 0;
-    state->in_italic = 0;
-
+    markdown_state_reset(state);
     if (target_pos > DOC_PAGE_SIZE) {
         pos = target_pos - DOC_PAGE_SIZE;
         pos = line_start_before(app, pos);
@@ -609,139 +601,13 @@ static void compute_inline_state_at(const AppState *app,
     }
 
     while (pos < target_pos && pos < doc_len(&app->doc)) {
-        count = (unsigned)(target_pos - pos);
-        if (count > sizeof(inline_scan)) {
-            count = sizeof(inline_scan);
-        }
-        count = doc_read((Document *)&app->doc, pos, inline_scan, count);
-        if (count == 0) {
+        next = read_line(app, pos, line, &len);
+        markdown_highlight_line(line, len, styles, state, 0);
+        if (next <= pos) {
             break;
         }
-        if (count > 1 && pos + count < target_pos &&
-            inline_scan[count - 1] == '*') {
-            --count;
-        }
-        i = 0;
-        while (i < count) {
-            ch = inline_scan[i];
-            if (ch == '\n') {
-                ++i;
-                continue;
-            }
-            next = '\0';
-            if (i + 1 < count) {
-                next = inline_scan[i + 1];
-            } else if (pos + i + 1 < target_pos) {
-                doc_get_byte((Document *)&app->doc, pos + i + 1, &next);
-            }
-            if (!state->in_code && ch == '*' && next == '*') {
-                state->in_bold = !state->in_bold;
-                i += 2;
-                continue;
-            }
-            scan_inline_byte(state, ch, next);
-            ++i;
-        }
-        pos += count;
+        pos = next;
     }
-}
-
-static void apply_inline_styles(const char *line,
-                                unsigned len,
-                                unsigned char *attrs,
-                                MarkdownState *state)
-{
-    unsigned i = 0;
-
-    while (i < len) {
-        if (line[i] == '`') {
-            attrs[i] = ATTR_MARKUP;
-            state->in_code = !state->in_code;
-            ++i;
-            continue;
-        }
-
-        if (!state->in_code &&
-            i + 1 < len &&
-            line[i] == '*' &&
-            line[i + 1] == '*') {
-            attrs[i] = ATTR_MARKUP;
-            attrs[i + 1] = ATTR_MARKUP;
-            state->in_bold = !state->in_bold;
-            i += 2;
-            continue;
-        }
-
-        if (!state->in_code && line[i] == '*') {
-            attrs[i] = ATTR_MARKUP;
-            state->in_italic = !state->in_italic;
-            ++i;
-            continue;
-        }
-
-        if (state->in_code) {
-            attrs[i] = ATTR_CODE;
-        } else if (state->in_bold) {
-            attrs[i] = ATTR_BOLD;
-        } else if (state->in_italic) {
-            attrs[i] = ATTR_ITALIC;
-        }
-
-        ++i;
-    }
-}
-
-static void compute_markdown_attrs(const char *line,
-                                   unsigned len,
-                                   unsigned char *attrs,
-                                   MarkdownState *state)
-{
-    unsigned i;
-    unsigned hashes = 0;
-
-    for (i = 0; i < SCREEN_COLS; ++i) {
-        attrs[i] = ATTR_EDIT;
-    }
-
-    if (len == 0) {
-        return;
-    }
-
-    if (is_rule_line(line, len)) {
-        set_attr_range(attrs, 0, len, ATTR_RULE);
-        return;
-    }
-
-    while (hashes < len && hashes < 6 && line[hashes] == '#') {
-        ++hashes;
-    }
-    if (hashes > 0 && hashes < len && line[hashes] == ' ') {
-        set_attr_range(attrs, 0, hashes + 1, ATTR_MARKUP);
-        if (hashes == 1) {
-            set_attr_range(attrs, hashes + 1, len, ATTR_HEADING1);
-        } else if (hashes == 2) {
-            set_attr_range(attrs, hashes + 1, len, ATTR_HEADING2);
-        } else {
-            set_attr_range(attrs, hashes + 1, len, ATTR_HEADING3);
-        }
-        apply_inline_styles(line, len, attrs, state);
-        return;
-    }
-
-    if (line_starts_with(line, len, "- ")) {
-        set_attr_range(attrs, 0, 2, ATTR_LIST_MARKER);
-        apply_inline_styles(line, len, attrs, state);
-        return;
-    }
-
-    if (line_starts_with(line, len, "> ")) {
-        set_attr_range(attrs, 0, 2, ATTR_QUOTE_MARKER);
-        set_attr_range(attrs, 2, len, ATTR_QUOTE_TEXT);
-        apply_inline_styles(line, len, attrs, state);
-        return;
-    }
-
-    apply_inline_styles(line, len, attrs, state);
 }
 
 static int cursor_row_from_view(const AppState *app)
@@ -831,7 +697,7 @@ static DocPos draw_text_line(const AppState *app,
                              MarkdownState *state)
 {
     char line[SCREEN_COLS];
-    unsigned char attrs[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
     DocPos line_start = pos;
     unsigned len = 0;
     unsigned col;
@@ -842,7 +708,7 @@ static DocPos draw_text_line(const AppState *app,
 
     len = read_line_prefix(app, pos, line);
 
-    compute_markdown_attrs(line, len, attrs, state);
+    markdown_highlight_line(line, len, styles, state, 0);
 
     if (app->selection_active && app->sel_anchor != app->cursor_pos) {
         if (app->sel_anchor < app->cursor_pos) {
@@ -861,7 +727,8 @@ static DocPos draw_text_line(const AppState *app,
 
     for (col = 0; col < len; ++col) {
         attr = has_selection && line_start + col >= sel_start &&
-               line_start + col < sel_end ? ATTR_SELECTION : attrs[col];
+               line_start + col < sel_end ? ATTR_SELECTION :
+                                            markdown_attr(styles[col]);
         text_row_cells[col] =
             (unsigned short)((unsigned char)line[col] | (attr << 8));
     }
@@ -876,6 +743,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
                                       MarkdownState *state)
 {
     char line[SCREEN_COLS];
+    unsigned char md_styles[SCREEN_COLS];
     LineRenderInfo info;
     DocPos line_start = pos;
     unsigned len;
@@ -889,6 +757,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
     int scale_y;
 
     next_pos = read_line(app, pos, line, &len);
+    markdown_highlight_line(line, len, md_styles, state, 0);
     analyze_line(line, len, &info);
     height = graphics_line_height_for_info(&info);
 
@@ -934,28 +803,13 @@ static DocPos draw_graphics_text_line(const AppState *app,
 
     i = info.content_start;
     while (i < len && draw_col <= GRAPHICS_COLS) {
-        if (line[i] == '`') {
-            state->in_code = !state->in_code;
+        if (md_styles[i] == MD_STYLE_MARKUP &&
+            (line[i] == '`' || line[i] == '*')) {
             ++i;
             continue;
         }
 
-        if (!state->in_code &&
-            i + 1 < len &&
-            line[i] == '*' &&
-            line[i + 1] == '*') {
-            state->in_bold = !state->in_bold;
-            i += 2;
-            continue;
-        }
-
-        if (!state->in_code && line[i] == '*') {
-            state->in_italic = !state->in_italic;
-            ++i;
-            continue;
-        }
-
-        attr = ATTR_EDIT;
+        attr = markdown_attr(md_styles[i]);
         style = 0;
         scale_x = 1;
         scale_y = 1;
@@ -972,25 +826,11 @@ static DocPos draw_graphics_text_line(const AppState *app,
         } else if (info.heading_level >= 3) {
             attr = ATTR_HEADING3;
             style |= GSTYLE_BOLD;
-        } else if (info.quote_line) {
-            attr = ATTR_QUOTE_TEXT;
         }
-
-        if (state->in_code) {
-            attr = ATTR_CODE;
-        } else {
-            if (state->in_bold) {
-                style |= GSTYLE_BOLD;
-                if (info.heading_level == 0) {
-                    attr = ATTR_BOLD;
-                }
-            }
-            if (state->in_italic) {
-                style |= GSTYLE_ITALIC;
-                if (info.heading_level == 0 && !state->in_bold) {
-                    attr = ATTR_ITALIC;
-                }
-            }
+        if (md_styles[i] == MD_STYLE_BOLD) {
+            style |= GSTYLE_BOLD;
+        } else if (md_styles[i] == MD_STYLE_ITALIC) {
+            style |= GSTYLE_ITALIC;
         }
 
         if (pos_is_selected(app, line_start + i)) {
@@ -1025,9 +865,7 @@ static void draw_editor(const AppState *app)
     int state_found = 0;
     int status_row = status_row_for_app(app);
 
-    state.in_code = 0;
-    state.in_bold = 0;
-    state.in_italic = 0;
+    markdown_state_reset(&state);
     if (view_cache_valid &&
         view_cache_revision == app->doc.revision &&
         view_cache_graphics == app->graphics_mode) {
@@ -1040,7 +878,7 @@ static void draw_editor(const AppState *app)
         }
     }
     if (!state_found) {
-        compute_inline_state_at(app, app->view_top, &state);
+        compute_markdown_state_at(app, app->view_top, &state);
     }
 
     view_cache_valid = 0;
@@ -1078,11 +916,11 @@ static void advance_state_over_line(const AppState *app,
                                     MarkdownState *state)
 {
     char line[SCREEN_COLS];
-    unsigned char attrs[SCREEN_COLS];
+    unsigned char styles[SCREEN_COLS];
     unsigned len;
 
     read_line(app, pos, line, &len);
-    compute_markdown_attrs(line, len, attrs, state);
+    markdown_highlight_line(line, len, styles, state, 0);
 }
 
 static void draw_graphics_line_covering_row(const AppState *app, int row)
@@ -1093,7 +931,7 @@ static void draw_graphics_line_covering_row(const AppState *app, int row)
     int height;
     int status_row = status_row_for_app(app);
 
-    compute_inline_state_at(app, app->view_top, &state);
+    compute_markdown_state_at(app, app->view_top, &state);
 
     while (scan_row < status_row) {
         height = graphics_line_height_at(app, pos);
@@ -1119,7 +957,7 @@ static void draw_editor_line_at_row(const AppState *app, int row)
         return;
     }
 
-    compute_inline_state_at(app, app->view_top, &state);
+    compute_markdown_state_at(app, app->view_top, &state);
 
     while (scan_row < row && pos < doc_len(&app->doc)) {
         advance_state_over_line(app, pos, &state);
@@ -1179,7 +1017,7 @@ static void draw_graphics_dirty_range(const AppState *app)
     int height;
     int status_row = status_row_for_app(app);
 
-    compute_inline_state_at(app, app->view_top, &state);
+    compute_markdown_state_at(app, app->view_top, &state);
 
     while (row < status_row) {
         line_start = pos;
@@ -1200,6 +1038,7 @@ static void draw_graphics_dirty_range(const AppState *app)
 static int graphics_cursor_col_from_line(const AppState *app)
 {
     char line[SCREEN_COLS];
+    unsigned char md_styles[SCREEN_COLS];
     LineRenderInfo info;
     MarkdownState state;
     DocPos line_start;
@@ -1212,7 +1051,8 @@ static int graphics_cursor_col_from_line(const AppState *app)
     line_start = line_start_before(app, app->cursor_pos);
     read_line(app, line_start, line, &len);
     analyze_line(line, len, &info);
-    compute_inline_state_at(app, line_start, &state);
+    compute_markdown_state_at(app, line_start, &state);
+    markdown_highlight_line(line, len, md_styles, &state, 0);
 
     target = app->cursor_pos - line_start;
     if (target > len) {
@@ -1230,23 +1070,8 @@ static int graphics_cursor_col_from_line(const AppState *app)
 
     i = info.content_start;
     while (i < target && draw_col <= GRAPHICS_COLS) {
-        if (line[i] == '`') {
-            state.in_code = !state.in_code;
-            ++i;
-            continue;
-        }
-
-        if (!state.in_code &&
-            i + 1 < len &&
-            line[i] == '*' &&
-            line[i + 1] == '*') {
-            state.in_bold = !state.in_bold;
-            i += 2;
-            continue;
-        }
-
-        if (!state.in_code && line[i] == '*') {
-            state.in_italic = !state.in_italic;
+        if (md_styles[i] == MD_STYLE_MARKUP &&
+            (line[i] == '`' || line[i] == '*')) {
             ++i;
             continue;
         }

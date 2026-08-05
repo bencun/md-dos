@@ -113,9 +113,17 @@ static void mark_selection_motion_dirty(AppState *app,
     }
 }
 
-static int is_inline_marker_char(char ch)
+static int edit_changes_markdown_state(char ch, DocPos column)
 {
-    return ch == '*' || ch == '`';
+    if (ch == '*' || ch == '`' || ch == '\\') {
+        return 1;
+    }
+    if (column >= 16) {
+        return 0;
+    }
+    return ch == '#' || ch == '>' || ch == '-' || ch == '+' ||
+           ch == '~' || ch == '.' || ch == ')' || ch == ' ' ||
+           ch == '\t' || (ch >= '0' && ch <= '9');
 }
 
 static int byte_at(AppState *app, DocPos pos, char *ch)
@@ -245,7 +253,7 @@ static void toggle_inline_marker(AppState *app, const char *marker)
 
     app->selection_active = 1;
     find_cursor_line(app);
-    mark_content_dirty(app, 0);
+    mark_content_dirty(app, 1);
     mark_range_dirty(app, start >= marker_len ? start - marker_len : start,
                      end + marker_len);
 }
@@ -357,7 +365,7 @@ static void toggle_heading(AppState *app, unsigned target_level)
     app->cursor_pos = inserted_on_empty ? start + target_len : start;
     find_cursor_line(app);
     app->selection_active = 0;
-    mark_content_dirty(app, 0);
+    mark_content_dirty(app, 1);
     mark_range_dirty(app, start, end);
 }
 
@@ -406,7 +414,7 @@ static void toggle_list(AppState *app)
     app->cursor_pos = inserted_on_empty ? start + 2 : start;
     find_cursor_line(app);
     app->selection_active = 0;
-    mark_content_dirty(app, 0);
+    mark_content_dirty(app, 1);
     mark_range_dirty(app, start, end);
 }
 
@@ -442,7 +450,8 @@ static void insert_char(AppState *app, char ch, int full_redraw)
     } else {
         app->cursor_line_next += 1;
     }
-    if (is_inline_marker_char(ch)) {
+    if (edit_changes_markdown_state(
+            ch, app->cursor_pos - 1 - app->cursor_line_start)) {
         full_redraw = 1;
     }
     mark_content_dirty(app, full_redraw);
@@ -467,7 +476,10 @@ static void backspace_char(AppState *app)
     }
 
     byte_at(app, app->cursor_pos - 1, &ch);
-    full_redraw = ch == '\n' || is_inline_marker_char(ch);
+    full_redraw = ch == '\n' ||
+        edit_changes_markdown_state(
+            ch, app->cursor_pos - 1 -
+                    line_start_before(app, app->cursor_pos - 1));
     app->dirty_start = line_start_before(app, app->cursor_pos - 1);
     app->dirty_end = next_line_start(app, app->cursor_pos);
     if (!doc_delete(&app->doc, app->cursor_pos - 1, 1)) {
@@ -503,7 +515,9 @@ static void delete_char(AppState *app)
     }
 
     byte_at(app, app->cursor_pos, &ch);
-    full_redraw = ch == '\n' || is_inline_marker_char(ch);
+    full_redraw = ch == '\n' ||
+        edit_changes_markdown_state(
+            ch, app->cursor_pos - line_start_before(app, app->cursor_pos));
     app->dirty_start = line_start_before(app, app->cursor_pos);
     app->dirty_end = next_line_start(app, app->cursor_pos);
     if (!doc_delete(&app->doc, app->cursor_pos, 1)) {

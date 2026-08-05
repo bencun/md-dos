@@ -1,76 +1,190 @@
-# MD-DOS Sample Document
+# MD-DOS Markdown Highlighting Showcase
 
-This is a longer Markdown file for testing the editor viewport, cursor movement,
-line redraw behavior, and simple load/save support.
-
-The goal is not to be beautiful. The goal is to create enough ordinary text to
-make screen updates and scrolling problems obvious on real DOS hardware.
+This file exercises every Markdown construct currently recognized by the
+MD-DOS syntax highlighter. It also includes editing, navigation, and scrolling
+samples for testing the editor on DOS hardware.
 
 ## Editing Checklist
 
-- Move around with the arrow keys.
-- Type in the middle of a paragraph.
-- Use Backspace and Delete inside a line.
-- Press Enter in several places.
-- Try F1, F2, and F3 to toggle heading prefixes.
-- Try F4 to toggle list markers.
-- Save with Ctrl+S, exit, then load again with Ctrl+L.
+- Move with the arrow keys, Home, End, Page Up, and Page Down.
+- Hold Shift with the arrow keys to select text.
+- Hold Ctrl with Left or Right to move one word at a time.
+- Hold Ctrl+Shift with Left or Right to select one word at a time.
+- Insert text, press Enter, and try Backspace and Delete.
+- Press F1, F2, and F3 to toggle heading prefixes.
+- Press F4 to toggle a list marker.
+- Press Ctrl+B or Ctrl+I with and without a selection.
+- Use Ctrl+L to open a file and Ctrl+S to save.
 
-## Formatting Samples
+## ATX Headings
 
-This paragraph includes **bold markers**, *italic markers*, and `inline code`.
-Right now the editor treats these as plain Markdown text, but later the rich
-renderer should draw them with real visual styles.
+# Heading Level 1
+## Heading Level 2
+### Heading Level 3
+#### Heading Level 4
+##### Heading Level 5
+###### Heading Level 6
 
-### Lists
+### Heading With *Italic*, **Bold**, and `Code`
 
-- Apples
-- Bananas
-- Cherries
-- Dates
-- Elderberries
-- Figs
-- Grapes
+## Paragraphs and Blank Lines
 
-### Ordered Lists
+This is an ordinary paragraph. Paragraph text uses the normal editor color and
+can continue across adjacent lines without requiring a blank line between them.
 
-1. First item
-2. Second item
-3. Third item
-4. Fourth item
-5. Fifth item
+The blank line above separates this paragraph from the previous paragraph.
 
-### Blockquotes
+## Emphasis
 
-> This is a blockquote.
-> It spans several lines.
-> Later the renderer can draw a left rule instead of only showing markers.
+This line contains *italic text* and **bold text**.
 
-### Code Block
+This **bold span starts on one line
+and finishes on the following line** before normal text resumes.
+
+This *italic span also starts on one line
+and finishes on the following line* before normal text resumes.
+
+## Inline Code
+
+Use `MDDOS.EXE TEST.MD` to open this file from the DOS command line.
+
+Double backticks can contain a single tick: ``code with a ` character``.
+
+An inline code span can start with `code on one line
+and finish on another line` before normal text resumes.
+
+## Backslash Escapes
+
+Escaped punctuation remains literal: \*not italic\*, \[not a link], \# not a
+heading, \> not a quote, \`not code`, and \\ is a visible backslash pair.
+
+## Inline Links
+
+Open the [MD-DOS project](https://example.com/md-dos).
+
+Link destinations may contain balanced parentheses, as in
+[a nested destination](https://example.com/archive(test)).
+
+Escapes also work in [link \[labels\]](https://example.com/escaped).
+
+## Reference Links
+
+This is a [full reference link][manual].
+This is a [collapsed reference link][].
+This is a [shortcut reference link].
+
+[manual]: https://example.com/manual "MD-DOS manual"
+[collapsed reference link]: https://example.com/collapsed
+[shortcut reference link]: https://example.com/shortcut
+
+Reference labels are highlighted syntactically. The editor does not resolve
+them against a full-document reference map.
+
+## Unordered Lists
+
+- Dash marker
++ Plus marker
+* Star marker
+
+- First outer item
+  This is an indented continuation of the first item.
+  This is another continuation line.
+  + Nested plus item
+    Its text continues on a second indented line.
+    * Deeper star item
+      - Deepest dash item in this example
+- Second outer item
+This is a lazy continuation line without indentation.
+
+The blank line above ends the list before this paragraph.
+
+## Ordered Lists
+
+1. First numbered item
+2. Second numbered item
+   Its text continues on another line.
+   1) Nested item using a closing parenthesis
+   2) Second nested item
+3. Third numbered item
+10. Markers may contain more than one digit
+
+## Mixed Nested Lists
+
+1. Prepare the editor
+   - Open a Markdown file
+     + Move through the document
+       1. Use the arrow keys
+       2. Use Page Up and Page Down
+   - Save the edited file
+2. Verify the output bytes
+
+## Blockquotes
+
+> This is a blockquote with the usual space after its marker.
+>This blockquote has no space after the marker.
+>>This is a compact nested blockquote.
+> > This is a spaced nested blockquote.
+> **Bold**, *italic*, `code`, and [links](https://example.com) work here.
+> - Lists can also appear inside blockquotes.
+>   - This quoted list has a nested item.
+
+## Thematic Breaks
+
+Three dashes:
+
+---
+
+Three stars with spaces:
+
+* * *
+
+Three underscores with spaces:
+
+_ _ _
+
+## Fenced Code Blocks
+
+Backtick fences may include an information string:
 
 ```c
+#include <stdio.h>
+
 int main(void)
 {
+    puts("Markdown markers such as * and [ stay code");
     return 0;
 }
 ```
 
-## Longer Text
+Tilde fences are also supported:
 
-Markdown editing should feel calm. The cursor should not jump around, the screen
-should not flash, and simple cursor movement should only move the hardware
-cursor. Text insertion should update the current line, not repaint the entire
-screen.
+~~~~text
+# This is code, not a heading.
+* This is code, not a list item.
+[This is code, not a link](destination)
+~~~~
 
-On real machines this matters more than it does in an emulator. A 386SX laptop
-will make wasteful rendering obvious. Direct writes to text video memory are a
-good baseline because they match what classic DOS editors usually did.
+Fenced code can be nested beneath a list item:
 
-The first graphics mode can come later. Before that, the text editor should have
-a solid model for input, cursor movement, scrolling, line indexing, and dirty
-redraw. Those decisions carry forward into the VGA graphics-text renderer.
+1. Example containing code
+   ~~~
+   fenced_code();
+   ~~~
+2. The list continues after the fence
 
-## More Lines For Scrolling
+## Four-Space Indented Code
+
+    This line starts with four spaces and is highlighted as code.
+    **Markdown markers** remain literal inside indented code.
+        Additional indentation remains part of the code.
+
+Normal paragraph text resumes after the indented block.
+
+## Long Line Storage and Clipping
+
+The following line intentionally exceeds the 80-column display width so horizontal cursor movement and rendering clipping can be tested without truncating the stored document: 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ END
+
+## Scrolling Test
 
 Line 01: The quick brown fox jumps over the lazy dog.
 Line 02: Pack my box with five dozen liquor jugs.
@@ -96,14 +210,14 @@ Line 21: Adjusting quiver and bow, Zompyc killed the fox.
 Line 22: My faxed joke won a pager in the cable TV quiz show.
 Line 23: Amazingly few discotheques provide jukeboxes.
 Line 24: Heavy boxes perform quick waltzes and jigs.
-Line 25: Back in June we delivered oxygen equipment of the same size.
-Line 26: This line is here to push the viewport further.
-Line 27: This line is here to test Page Down eventually.
-Line 28: This line is here to test Page Up eventually.
-Line 29: This line is here to test scrolling redraw.
-Line 30: This line is here to test cursor placement after scroll.
+Line 25: This line tests repeated downward scrolling.
+Line 26: This line tests repeated upward scrolling.
+Line 27: This line tests Page Down.
+Line 28: This line tests Page Up.
+Line 29: This line tests selection across viewport boundaries.
+Line 30: This line tests cursor placement after scrolling.
 
-## End
+## End of Showcase
 
-If you can edit here without flicker, the baseline text renderer is heading in
-the right direction.
+Edit this final paragraph, save the file, reopen it, and confirm that every byte
+is preserved except for the changes you intentionally made.
