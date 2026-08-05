@@ -5,59 +5,34 @@
 
 void file_load(AppState *app)
 {
-    FILE *fp;
-    size_t n;
-
-    fp = fopen(app->filename, "rb");
-    if (fp == NULL) {
+    if (!doc_load(&app->doc, app->filename)) {
         strcpy(app->message, "Load failed");
         app->screen_dirty = 1;
         app->status_dirty = 0;
         return;
     }
 
-    n = fread(app->text_buf, 1, TEXT_CAP - 1, fp);
-    fclose(fp);
-
-    app->text_len = (unsigned)n;
-    app->text_buf[app->text_len] = '\0';
     app->cursor_pos = 0;
     app->sel_anchor = 0;
     app->view_top = 0;
+    app->dirty_start = 0;
+    app->dirty_end = 0;
     app->dirty = 0;
     app->selection_active = 0;
     app->status_dirty = 0;
 
-    if (n >= TEXT_CAP - 1) {
-        strcpy(app->message, "Loaded truncated");
-    } else {
-        strcpy(app->message, "Loaded");
-    }
+    sprintf(app->message, "Loaded %luK", (doc_len(&app->doc) + 1023UL) / 1024UL);
     app->screen_dirty = 1;
     app->status_dirty = 0;
 }
 
 void file_save(AppState *app)
 {
-    FILE *fp;
-    size_t n;
-
-    fp = fopen(app->filename, "wb");
-    if (fp == NULL) {
-        strcpy(app->message, "Save failed");
-        app->screen_dirty = 1;
-        app->status_dirty = 0;
-        return;
-    }
-
-    n = fwrite(app->text_buf, 1, app->text_len, fp);
-    fclose(fp);
-
-    if (n == app->text_len) {
+    if (doc_save(&app->doc, app->filename)) {
         app->dirty = 0;
-        strcpy(app->message, "Saved");
+        sprintf(app->message, "Saved %uK free", doc_free_kb());
     } else {
-        strcpy(app->message, "Save incomplete");
+        strcpy(app->message, "Save failed");
     }
     app->screen_dirty = 1;
     app->status_dirty = 0;

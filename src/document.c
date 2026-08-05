@@ -1,0 +1,750 @@
+#include "document.h"
+
+#include <dos.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DOC_HEADER_SIZE 16L
+#define DOC_ERROR_NONE 0
+#define DOC_ERROR_IO 1
+#define DOC_ERROR_DISK_FULL 2
+#define DOC_ERROR_RANGE 3
+
+typedef struct PageLoc {
+    DocPageId id;
+    DocPageId prev;
+    DocPos page_start;
+    unsigned offset;
+} PageLoc;
+
+static DocumentPage write_page;
+static unsigned char io_buf[DOC_PAGE_SIZE];
+
+static long page_file_offset(DocPageId id)
+{
+    return DOC_HEADER_SIZE + ((long)id * (long)sizeof(DocumentPage));
+}
+
+static void make_scratch_name(Document *doc)
+{
+    unsigned i;
+
+    for (i = 0; i < 1000; ++i) {
+        sprintf(doc->scratch_name, "MDD%03u.TMP", i);
+        doc->scratch = fopen(doc->scratch_name, "rb");
+        if (doc->scratch == NULL) {
+            doc->scratch = fopen(doc->scratch_name, "w+b");
+            return;
+        }
+        fclose(doc->scratch);
+        doc->scratch = NULL;
+    }
+}
+
+void doc_init(Document *doc)
+{
+    int i;
+
+    doc->scratch = NULL;
+    doc->scratch_name[0] = '\0';
+    doc->head = DOC_NULL_PAGE;
+    doc->pages = 0;
+    doc->length = 0;
+    doc->clock = 0;
+    doc->cursor_id = DOC_NULL_PAGE;
+    doc->cursor_prev = DOC_NULL_PAGE;
+    doc->cursor_start = 0;
+    doc->cursor_valid = 0;
+    doc->last_error = DOC_ERROR_NONE;
+    for (i = 0; i < DOC_CACHE_PAGES; ++i) {
+        doc->cache[i].id = DOC_NULL_PAGE;
+        doc->cache[i].stamp = 0;
+        doc->cache[i].valid = 0;
+        doc->cache[i].dirty = 0;
+    }
+}
+
+static int flush_cache_slot(Document *doc, int slot)
+{
+    DocumentCache *cache = &doc->cache[slot];
+
+    if (!cache->valid || !cache->dirty) {
+        return 1;
+    }
+    if (fseek(doc->scratch, page_file_offset(cache->id), SEEK_SET) != 0) {
+        doc->last_error = DOC_ERROR_IO;
+        return 0;
+    }
+    if (fwrite(&cache->page, sizeof(DocumentPage), 1, doc->scratch) != 1) {
+        doc->last_error = DOC_ERROR_DISK_FULL;
+        return 0;
+    }
+    cache->dirty = 0;
+    return 1;
+}
+
+static int flush_all(Document *doc)
+{
+    int i;
+
+    for (i = 0; i < DOC_CACHE_PAGES; ++i) {
+        if (!flush_cache_slot(doc, i)) {
+            return 0;
+        }
+    }
+    fflush(doc->scratch);
+    return 1;
+}
+
+static int find_cache_slot(Document *doc, DocPageId id)
+{
+    int i;
+
+    for (i = 0; i < DOC_CACHE_PAGES; ++i) {
+        if (doc->cache[i].valid && doc->cache[i].id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int choose_cache_slot(Document *doc)
+{
+    int i;
+    int best = 0;
+    unsigned long best_stamp = doc->cache[0].stamp;
+
+    for (i = 0; i < DOC_CACHE_PAGES; ++i) {
+        if (!doc->cache[i].valid) {
+            return i;
+        }
+        if (doc->cache[i].stamp < best_stamp) {
+            best_stamp = doc->cache[i].stamp;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static DocumentPage *load_page(Document *doc, DocPageId id, int for_write)
+{
+    int slot;
+
+    slot = find_cache_slot(doc, id);
+    if (slot < 0) {
+        slot = choose_cache_slot(doc);
+        if (!flush_cache_slot(doc, slot)) {
+            return NULL;
+        }
+        if (fseek(doc->scratch, page_file_offset(id), SEEK_SET) != 0) {
+            doc->last_error = DOC_ERROR_IO;
+            return NULL;
+        }
+        if (fread(&doc->cache[slot].page, sizeof(DocumentPage), 1,
+                  doc->scratch) != 1) {
+            doc->last_error = DOC_ERROR_IO;
+            return NULL;
+        }
+        doc->cache[slot].id = id;
+        doc->cache[slot].valid = 1;
+        doc->cache[slot].dirty = 0;
+    }
+
+    doc->cache[slot].stamp = ++doc->clock;
+    if (for_write) {
+        doc->cache[slot].dirty = 1;
+    }
+    return &doc->cache[slot].page;
+}
+
+static DocPageId append_page(Document *doc, const unsigned char *data,
+                             unsigned len)
+{
+    DocPageId id;
+
+    if (len > DOC_PAGE_SIZE) {
+        len = DOC_PAGE_SIZE;
+    }
+
+    id = doc->pages;
+    write_page.next = DOC_NULL_PAGE;
+    write_page.len = len;
+    if (len > 0 && data != NULL) {
+        memcpy(write_page.data, data, len);
+    }
+
+    if (fseek(doc->scratch, page_file_offset(id), SEEK_SET) != 0) {
+        doc->last_error = DOC_ERROR_IO;
+        return DOC_NULL_PAGE;
+    }
+    if (fwrite(&write_page, sizeof(DocumentPage), 1, doc->scratch) != 1) {
+        doc->last_error = DOC_ERROR_DISK_FULL;
+        return DOC_NULL_PAGE;
+    }
+    ++doc->pages;
+    return id;
+}
+
+static int set_next(Document *doc, DocPageId id, DocPageId next)
+{
+    DocumentPage *page;
+
+    page = load_page(doc, id, 1);
+    if (page == NULL) {
+        return 0;
+    }
+    page->next = next;
+    return 1;
+}
+
+static int locate_pos(Document *doc, DocPos pos, PageLoc *loc)
+{
+    DocPageId prev = DOC_NULL_PAGE;
+    DocPageId id = doc->head;
+    DocPos start = 0;
+    DocumentPage *page;
+
+    if (pos > doc->length) {
+        doc->last_error = DOC_ERROR_RANGE;
+        return 0;
+    }
+
+    if (doc->cursor_valid && doc->cursor_id != DOC_NULL_PAGE) {
+        page = load_page(doc, doc->cursor_id, 0);
+        if (page == NULL) {
+            return 0;
+        }
+        if (pos >= doc->cursor_start &&
+            (pos < doc->cursor_start + page->len ||
+             (pos == doc->length && page->next == DOC_NULL_PAGE))) {
+            loc->id = doc->cursor_id;
+            loc->prev = doc->cursor_prev;
+            loc->page_start = doc->cursor_start;
+            loc->offset = (unsigned)(pos - doc->cursor_start);
+            if (loc->offset > page->len) {
+                loc->offset = page->len;
+            }
+            return 1;
+        }
+        if (pos >= doc->cursor_start) {
+            prev = doc->cursor_id;
+            id = page->next;
+            start = doc->cursor_start + page->len;
+        }
+    }
+
+    while (id != DOC_NULL_PAGE) {
+        page = load_page(doc, id, 0);
+        if (page == NULL) {
+            return 0;
+        }
+        if (pos < start + page->len ||
+            (pos == doc->length && page->next == DOC_NULL_PAGE)) {
+            loc->id = id;
+            loc->prev = prev;
+            loc->page_start = start;
+            loc->offset = (unsigned)(pos - start);
+            if (loc->offset > page->len) {
+                loc->offset = page->len;
+            }
+            doc->cursor_id = id;
+            doc->cursor_prev = prev;
+            doc->cursor_start = start;
+            doc->cursor_valid = 1;
+            return 1;
+        }
+        start += page->len;
+        prev = id;
+        id = page->next;
+    }
+
+    loc->id = DOC_NULL_PAGE;
+    loc->prev = prev;
+    loc->page_start = start;
+    loc->offset = 0;
+    doc->cursor_valid = 0;
+    return 1;
+}
+
+void doc_close(Document *doc)
+{
+    if (doc->scratch != NULL) {
+        flush_all(doc);
+        fclose(doc->scratch);
+        doc->scratch = NULL;
+    }
+    if (doc->scratch_name[0] != '\0') {
+        remove(doc->scratch_name);
+        doc->scratch_name[0] = '\0';
+    }
+    doc_init(doc);
+}
+
+int doc_new(Document *doc)
+{
+    doc_close(doc);
+    doc_init(doc);
+    make_scratch_name(doc);
+    if (doc->scratch == NULL) {
+        doc->last_error = DOC_ERROR_IO;
+        return 0;
+    }
+    return 1;
+}
+
+static int append_to_tail(Document *doc, DocPageId *tail,
+                          const unsigned char *data, unsigned len)
+{
+    DocPageId id;
+
+    id = append_page(doc, data, len);
+    if (id == DOC_NULL_PAGE) {
+        return 0;
+    }
+    if (doc->head == DOC_NULL_PAGE) {
+        doc->head = id;
+    }
+    if (*tail != DOC_NULL_PAGE && !set_next(doc, *tail, id)) {
+        return 0;
+    }
+    *tail = id;
+    doc->length += len;
+    doc->cursor_valid = 0;
+    return 1;
+}
+
+int doc_load(Document *doc, const char *filename)
+{
+    FILE *fp;
+    size_t n;
+    DocPageId tail = DOC_NULL_PAGE;
+
+    fp = fopen(filename, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    if (!doc_new(doc)) {
+        fclose(fp);
+        return 0;
+    }
+
+    while ((n = fread(io_buf, 1, DOC_PAGE_SIZE, fp)) > 0) {
+        if (!append_to_tail(doc, &tail, io_buf, (unsigned)n)) {
+            fclose(fp);
+            return 0;
+        }
+    }
+    fclose(fp);
+
+    if (doc->head == DOC_NULL_PAGE) {
+        if (!append_to_tail(doc, &tail, NULL, 0)) {
+            return 0;
+        }
+    }
+
+    return flush_all(doc);
+}
+
+DocPos doc_len(const Document *doc)
+{
+    return doc->length;
+}
+
+int doc_get_byte(Document *doc, DocPos pos, char *ch)
+{
+    PageLoc loc;
+    DocumentPage *page;
+
+    if (pos >= doc->length) {
+        return 0;
+    }
+    if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+        return 0;
+    }
+    page = load_page(doc, loc.id, 0);
+    if (page == NULL || loc.offset >= page->len) {
+        return 0;
+    }
+    *ch = (char)page->data[loc.offset];
+    return 1;
+}
+
+DocPos doc_read_line(Document *doc, DocPos pos, char *line, unsigned max_len,
+                     unsigned *len)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    unsigned out_len = 0;
+    unsigned i;
+
+    while (pos < doc->length) {
+        if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+            break;
+        }
+        page = load_page(doc, loc.id, 0);
+        if (page == NULL) {
+            break;
+        }
+        for (i = loc.offset; i < page->len && pos < doc->length; ++i) {
+            if (page->data[i] == '\n') {
+                *len = out_len;
+                return pos + 1;
+            }
+            if (out_len < max_len) {
+                line[out_len++] = (char)page->data[i];
+            }
+            ++pos;
+        }
+        if (page->next == DOC_NULL_PAGE) {
+            break;
+        }
+    }
+    *len = out_len;
+    return pos;
+}
+
+DocPos doc_next_line(Document *doc, DocPos pos)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    unsigned i;
+
+    while (pos < doc->length) {
+        if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+            break;
+        }
+        page = load_page(doc, loc.id, 0);
+        if (page == NULL) {
+            break;
+        }
+        for (i = loc.offset; i < page->len && pos < doc->length; ++i) {
+            if (page->data[i] == '\n') {
+                return pos + 1;
+            }
+            ++pos;
+        }
+        if (page->next == DOC_NULL_PAGE) {
+            break;
+        }
+    }
+    return pos;
+}
+
+static DocPageId find_prev_page(Document *doc, DocPageId target)
+{
+    DocPageId prev = DOC_NULL_PAGE;
+    DocPageId id = doc->head;
+    DocumentPage *page;
+
+    while (id != DOC_NULL_PAGE && id != target) {
+        page = load_page(doc, id, 0);
+        if (page == NULL) {
+            return DOC_NULL_PAGE;
+        }
+        prev = id;
+        id = page->next;
+    }
+    return prev;
+}
+
+DocPos doc_line_start_before(Document *doc, DocPos pos)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    DocPageId id;
+    DocPageId prev;
+    DocPos start;
+    unsigned i;
+
+    if (pos > doc->length) {
+        pos = doc->length;
+    }
+    if (pos == 0) {
+        return 0;
+    }
+
+    if (!locate_pos(doc, pos - 1, &loc) || loc.id == DOC_NULL_PAGE) {
+        return 0;
+    }
+    id = loc.id;
+    prev = loc.prev;
+    start = loc.page_start;
+    i = loc.offset + 1;
+
+    for (;;) {
+        page = load_page(doc, id, 0);
+        if (page == NULL) {
+            return start;
+        }
+        while (i > 0) {
+            --i;
+            if (page->data[i] == '\n') {
+                return start + i + 1;
+            }
+        }
+        if (start == 0 || prev == DOC_NULL_PAGE) {
+            return 0;
+        }
+        id = prev;
+        page = load_page(doc, id, 0);
+        if (page == NULL) {
+            return 0;
+        }
+        start -= page->len;
+        i = page->len;
+        prev = find_prev_page(doc, id);
+    }
+}
+
+DocPos doc_prev_line(Document *doc, DocPos pos)
+{
+    DocPos start;
+
+    start = doc_line_start_before(doc, pos);
+    if (start == 0) {
+        return 0;
+    }
+    return doc_line_start_before(doc, start - 1);
+}
+
+DocPos doc_move_to_col(Document *doc, DocPos line_start, DocPos wanted_col)
+{
+    DocPos pos = line_start;
+    DocPos col = 0;
+    PageLoc loc;
+    DocumentPage *page;
+    unsigned i;
+
+    while (pos < doc->length && col < wanted_col) {
+        if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+            break;
+        }
+        page = load_page(doc, loc.id, 0);
+        if (page == NULL) {
+            break;
+        }
+        for (i = loc.offset; i < page->len && pos < doc->length && col < wanted_col; ++i) {
+            if (page->data[i] == '\n') {
+                return pos;
+            }
+            ++pos;
+            ++col;
+        }
+        if (page->next == DOC_NULL_PAGE) {
+            break;
+        }
+    }
+    return pos;
+}
+
+static int split_page(Document *doc, PageLoc *loc)
+{
+    DocumentPage *page;
+    DocPageId new_id;
+    unsigned right_len;
+
+    page = load_page(doc, loc->id, 1);
+    if (page == NULL) {
+        return 0;
+    }
+    right_len = page->len - loc->offset;
+    new_id = append_page(doc, &page->data[loc->offset], right_len);
+    if (new_id == DOC_NULL_PAGE) {
+        return 0;
+    }
+    if (!set_next(doc, new_id, page->next)) {
+        return 0;
+    }
+    page = load_page(doc, loc->id, 1);
+    if (page == NULL) {
+        return 0;
+    }
+    page->len = loc->offset;
+    page->next = new_id;
+    return 1;
+}
+
+int doc_insert(Document *doc, DocPos pos, const char *data, unsigned len)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    DocPageId id;
+    DocPageId last_new = DOC_NULL_PAGE;
+    DocPageId first_new = DOC_NULL_PAGE;
+    DocPageId after;
+    unsigned chunk;
+
+    if (len == 0) {
+        return 1;
+    }
+    if (pos > doc->length || !locate_pos(doc, pos, &loc)) {
+        return 0;
+    }
+
+    if (loc.id == DOC_NULL_PAGE) {
+        return append_to_tail(doc, &loc.prev, (const unsigned char *)data, len);
+    }
+
+    page = load_page(doc, loc.id, 1);
+    if (page == NULL) {
+        return 0;
+    }
+
+    if (page->len + len <= DOC_PAGE_SIZE) {
+        memmove(&page->data[loc.offset + len],
+                &page->data[loc.offset],
+                page->len - loc.offset);
+        memcpy(&page->data[loc.offset], data, len);
+        page->len += len;
+        doc->length += len;
+        doc->cursor_valid = 0;
+        return 1;
+    }
+
+    if (loc.offset < page->len && !split_page(doc, &loc)) {
+        return 0;
+    }
+    page = load_page(doc, loc.id, 0);
+    if (page == NULL) {
+        return 0;
+    }
+    after = page->next;
+
+    while (len > 0) {
+        chunk = len > DOC_PAGE_SIZE ? DOC_PAGE_SIZE : len;
+        id = append_page(doc, (const unsigned char *)data, chunk);
+        if (id == DOC_NULL_PAGE) {
+            return 0;
+        }
+        if (first_new == DOC_NULL_PAGE) {
+            first_new = id;
+        }
+        if (last_new != DOC_NULL_PAGE && !set_next(doc, last_new, id)) {
+            return 0;
+        }
+        last_new = id;
+        data += chunk;
+        len -= chunk;
+        doc->length += chunk;
+    }
+
+    if (!set_next(doc, loc.id, first_new)) {
+        return 0;
+    }
+    if (last_new != DOC_NULL_PAGE && !set_next(doc, last_new, after)) {
+        return 0;
+    }
+    doc->cursor_valid = 0;
+    return 1;
+}
+
+int doc_delete(Document *doc, DocPos pos, DocPos len)
+{
+    PageLoc loc;
+    DocumentPage *page;
+    DocPos remaining = len;
+    unsigned take;
+
+    if (len == 0) {
+        return 1;
+    }
+    if (pos >= doc->length) {
+        return 0;
+    }
+    if (pos + len > doc->length) {
+        remaining = doc->length - pos;
+    }
+
+    while (remaining > 0) {
+        if (!locate_pos(doc, pos, &loc) || loc.id == DOC_NULL_PAGE) {
+            return 0;
+        }
+        page = load_page(doc, loc.id, 1);
+        if (page == NULL) {
+            return 0;
+        }
+        take = page->len - loc.offset;
+        if ((DocPos)take > remaining) {
+            take = (unsigned)remaining;
+        }
+        memmove(&page->data[loc.offset],
+                &page->data[loc.offset + take],
+                page->len - loc.offset - take);
+        page->len -= take;
+        remaining -= take;
+        doc->length -= take;
+        doc->cursor_valid = 0;
+
+        if (page->len == 0 && page->next != DOC_NULL_PAGE) {
+            if (loc.prev == DOC_NULL_PAGE) {
+                doc->head = page->next;
+            } else if (!set_next(doc, loc.prev, page->next)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+int doc_bytes_equal(Document *doc, DocPos pos, const char *data, unsigned len)
+{
+    unsigned i;
+    char ch;
+
+    for (i = 0; i < len; ++i) {
+        if (!doc_get_byte(doc, pos + i, &ch) || ch != data[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int doc_save(Document *doc, const char *filename)
+{
+    FILE *fp;
+    DocPageId id;
+    DocumentPage *page;
+    char tmp_name[16];
+
+    if (!flush_all(doc)) {
+        return 0;
+    }
+
+    strcpy(tmp_name, "MDSAVE.$$$");
+    fp = fopen(tmp_name, "wb");
+    if (fp == NULL) {
+        return 0;
+    }
+
+    id = doc->head;
+    while (id != DOC_NULL_PAGE) {
+        page = load_page(doc, id, 0);
+        if (page == NULL ||
+            (page->len > 0 && fwrite(page->data, 1, page->len, fp) != page->len)) {
+            fclose(fp);
+            remove(tmp_name);
+            return 0;
+        }
+        id = page->next;
+    }
+
+    if (fclose(fp) != 0) {
+        remove(tmp_name);
+        return 0;
+    }
+    remove(filename);
+    if (rename(tmp_name, filename) != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+unsigned doc_free_kb(void)
+{
+    union REGS regs;
+
+    regs.h.ah = 0x48;
+    regs.w.bx = 0xffff;
+    int86(0x21, &regs, &regs);
+    return regs.w.bx / 64;
+}

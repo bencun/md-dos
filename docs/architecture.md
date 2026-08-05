@@ -105,7 +105,19 @@ Initial rough budget:
 | Markdown/style cache | 16-64 KB |
 | Render scratch | 8-32 KB |
 
-This suggests an initial comfortable document size of roughly 64-192 KB, depending on undo and line count. Larger files can come later through chunking, overlays, EMS/XMS support, or a piece table, but those should not be required for the first usable editor.
+The first prototype used a tiny fixed buffer, but the active editor core now uses disk-backed document pages so large file capacity is not tied to conventional memory. Conventional memory still matters for the executable, stack, page cache, and visible-line scratch buffers.
+
+Current large-file budget:
+
+| Area | Current default |
+| --- | ---: |
+| Disk page size | 4 KB |
+| Resident page cache | 8 pages |
+| Document cache data | about 32 KB |
+| Visible line scratch | screen-width buffers |
+| Position type | 32-bit byte offsets |
+
+The practical large-file limit should be DOS file capacity and available scratch/output disk space, not RAM. Editing very large files will be slower than a pure in-memory buffer because navigation and edits scan or touch disk-backed pages.
 
 ## Display Strategy
 
@@ -266,21 +278,16 @@ src/
   screen.h
 ```
 
-The current buffer is a fixed-size byte array inside `AppState`:
+The current buffer is a disk-backed paged document:
 
-- `TEXT_CAP` is currently 4096 bytes.
-- The app state is static storage, not stack storage.
-- Saves write the buffer bytes as-is.
-- Load truncates to fit the fixed buffer.
+- `AppState` owns a `Document` rather than a fixed text array.
+- Document positions are 32-bit byte offsets.
+- File load streams bytes into 4 KB scratch pages.
+- The scratch page linked list is stored in a temporary DOS file.
+- The editor keeps only an 8-page cache resident in conventional memory.
+- Saves stream pages to a temporary output file before replacing the original.
 
-The next buffer milestone should use the simplest model that can be fast enough:
-
-- Gap buffer for local edits.
-- Line offset table for navigation and redraw.
-- Full-file save.
-- Undo as a bounded operation log.
-
-A piece table is attractive for larger files and durable undo, but it is more complex. Defer it unless the gap buffer proves limiting.
+This is intentionally simpler than a full piece table. It gives bounded conventional-memory use and supports files much larger than RAM, while accepting slower page scans for previous-line navigation, Markdown state scans, and large edits. Undo remains out of scope.
 
 ## Text Encoding
 
@@ -431,7 +438,6 @@ Still out of scope:
 - Proportional fonts.
 - Full CommonMark behavior.
 - Multiple open files.
-- Files larger than the initial memory budget.
 - Crash recovery.
 - Ctrl+Home/Ctrl+End.
 - Save and Load dialogs.
@@ -493,10 +499,11 @@ Current workflow:
 3. `scripts/build.sh` calls `scripts/sync-to-mount.sh`.
 4. The sync script copies `src/` to `mount/c/src/mddos/`.
 5. The sync script copies `samples/TEST.MD` to both `mount/c/src/mddos/TEST.MD` and `mount/c/TEST.MD`.
-6. DOSBox-X mounts `mount/c` as the DOS `C:` drive.
-7. `mount/c/build.bat` calls the Open Watcom environment setup and compiles the app.
-8. Build logs and status markers are written under `mount/c/build/`.
-9. The user manually runs `scripts/run.sh` to execute the app.
+6. The sync script generates large-file DOS test fixtures under `mount/c/`.
+7. DOSBox-X mounts `mount/c` as the DOS `C:` drive.
+8. `mount/c/build.bat` calls the Open Watcom environment setup and compiles the app.
+9. Build logs and status markers are written under `mount/c/build/`.
+10. The user manually runs `scripts/run.sh` to execute the app.
 
 Agents may run:
 

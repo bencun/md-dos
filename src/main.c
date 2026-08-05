@@ -4,6 +4,7 @@
 #include "screen.h"
 
 #include <dos.h>
+#include <string.h>
 
 static AppState app;
 
@@ -17,7 +18,7 @@ static void read_key(int *ascii, int *scan)
     *scan = regs.h.ah;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int viewport_changed;
     int ascii;
@@ -25,6 +26,10 @@ int main(void)
 
     screen_set_mode_80x25();
     editor_init(&app);
+    if (argc > 1) {
+        strncpy(app.filename, argv[1], FILENAME_CAP - 1);
+        app.filename[FILENAME_CAP - 1] = '\0';
+    }
     file_load(&app);
     screen_redraw(&app);
 
@@ -51,5 +56,6 @@ int main(void)
     }
 
     screen_set_mode_80x25();
+    doc_close(&app.doc);
     return 0;
 }

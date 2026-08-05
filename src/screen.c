@@ -321,45 +321,30 @@ static void draw_padded(int row, int col, const char *text, int width, int attr)
     }
 }
 
-static unsigned line_start_before(const AppState *app, unsigned pos)
+static DocPos line_start_before(const AppState *app, DocPos pos)
 {
-    while (pos > 0 && app->text_buf[pos - 1] != '\n') {
-        --pos;
-    }
-    return pos;
+    return doc_line_start_before((Document *)&app->doc, pos);
 }
 
-static unsigned next_line_start(const AppState *app, unsigned pos)
+static DocPos next_line_start(const AppState *app, DocPos pos)
 {
-    while (pos < app->text_len && app->text_buf[pos] != '\n') {
-        ++pos;
-    }
-    if (pos < app->text_len && app->text_buf[pos] == '\n') {
-        ++pos;
-    }
-    return pos;
+    return doc_next_line((Document *)&app->doc, pos);
 }
 
-static unsigned previous_line_start(const AppState *app, unsigned pos)
+static DocPos previous_line_start(const AppState *app, DocPos pos)
 {
-    unsigned start = line_start_before(app, pos);
-
-    if (start == 0) {
-        return 0;
-    }
-
-    return line_start_before(app, start - 1);
+    return doc_prev_line((Document *)&app->doc, pos);
 }
 
-static unsigned line_col(const AppState *app, unsigned pos)
+static DocPos line_col(const AppState *app, DocPos pos)
 {
     return pos - line_start_before(app, pos);
 }
 
-static int pos_is_selected(const AppState *app, unsigned pos)
+static int pos_is_selected(const AppState *app, DocPos pos)
 {
-    unsigned start;
-    unsigned end;
+    DocPos start;
+    DocPos end;
 
     if (!app->selection_active || app->sel_anchor == app->cursor_pos) {
         return 0;
@@ -475,35 +460,15 @@ static int graphics_line_height_for_info(const LineRenderInfo *info)
     return 1;
 }
 
-static unsigned read_line(const AppState *app,
-                          unsigned pos,
-                          char *line,
-                          unsigned *len)
+static DocPos read_line(const AppState *app,
+                        DocPos pos,
+                        char *line,
+                        unsigned *len)
 {
-    unsigned out_len = 0;
-
-    while (pos < app->text_len &&
-           app->text_buf[pos] != '\n' &&
-           out_len < SCREEN_COLS) {
-        line[out_len] = app->text_buf[pos];
-        ++pos;
-        ++out_len;
-    }
-
-    *len = out_len;
-
-    while (pos < app->text_len && app->text_buf[pos] != '\n') {
-        ++pos;
-    }
-
-    if (pos < app->text_len && app->text_buf[pos] == '\n') {
-        ++pos;
-    }
-
-    return pos;
+    return doc_read_line((Document *)&app->doc, pos, line, SCREEN_COLS, len);
 }
 
-static int graphics_line_height_at(const AppState *app, unsigned pos)
+static int graphics_line_height_at(const AppState *app, DocPos pos)
 {
     char line[SCREEN_COLS];
     unsigned len;
@@ -532,33 +497,47 @@ static void scan_inline_byte(MarkdownState *state, char ch, char next)
 }
 
 static void compute_inline_state_at(const AppState *app,
-                                    unsigned target_pos,
+                                    DocPos target_pos,
                                     MarkdownState *state)
 {
-    unsigned pos = 0;
+    DocPos pos;
+    char ch;
+    char next;
 
     state->in_code = 0;
     state->in_bold = 0;
     state->in_italic = 0;
 
-    while (pos < target_pos && pos < app->text_len) {
-        if (app->text_buf[pos] == '\n') {
+    if (target_pos > DOC_PAGE_SIZE) {
+        pos = target_pos - DOC_PAGE_SIZE;
+        pos = line_start_before(app, pos);
+    } else {
+        pos = 0;
+    }
+
+    while (pos < target_pos && pos < doc_len(&app->doc)) {
+        if (!doc_get_byte((Document *)&app->doc, pos, &ch)) {
+            break;
+        }
+        if (ch == '\n') {
             ++pos;
             continue;
         }
 
+        next = '\0';
+        if (pos + 1 < target_pos) {
+            doc_get_byte((Document *)&app->doc, pos + 1, &next);
+        }
         if (!state->in_code &&
             pos + 1 < target_pos &&
-            app->text_buf[pos] == '*' &&
-            app->text_buf[pos + 1] == '*') {
+            ch == '*' &&
+            next == '*') {
             state->in_bold = !state->in_bold;
             pos += 2;
             continue;
         }
 
-        scan_inline_byte(state,
-                         app->text_buf[pos],
-                         pos + 1 < target_pos ? app->text_buf[pos + 1] : '\0');
+        scan_inline_byte(state, ch, next);
         ++pos;
     }
 }
@@ -663,12 +642,12 @@ static void compute_markdown_attrs(const char *line,
 
 static int cursor_row_from_view(const AppState *app)
 {
-    unsigned pos = app->view_top;
+    DocPos pos = app->view_top;
     int row = EDIT_TOP_ROW;
     int status_row = status_row_for_app(app);
 
     if (app->graphics_mode) {
-        unsigned next_pos;
+        DocPos next_pos;
 
         while (pos < app->cursor_pos && row < status_row) {
             next_pos = next_line_start(app, pos);
@@ -682,10 +661,12 @@ static int cursor_row_from_view(const AppState *app)
     }
 
     while (pos < app->cursor_pos && row < status_row) {
-        if (app->text_buf[pos] == '\n') {
-            ++row;
+        DocPos next_pos = next_line_start(app, pos);
+        if (app->cursor_pos < next_pos || next_pos == pos) {
+            break;
         }
-        ++pos;
+        pos = next_pos;
+        ++row;
     }
 
     return row;
@@ -711,25 +692,19 @@ static void draw_status(const AppState *app)
     draw_padded(status_row, 1, status, SCREEN_COLS, 0x70);
 }
 
-static unsigned draw_text_line(const AppState *app,
-                               unsigned pos,
-                               int row,
-                               MarkdownState *state)
+static DocPos draw_text_line(const AppState *app,
+                             DocPos pos,
+                             int row,
+                             MarkdownState *state)
 {
     char line[SCREEN_COLS];
     unsigned char attrs[SCREEN_COLS];
-    unsigned line_start = pos;
+    DocPos line_start = pos;
     unsigned len = 0;
     unsigned col;
     int attr;
 
-    while (pos < app->text_len &&
-           app->text_buf[pos] != '\n' &&
-           len < SCREEN_COLS) {
-        line[len] = app->text_buf[pos];
-        ++pos;
-        ++len;
-    }
+    pos = read_line(app, pos, line, &len);
 
     compute_markdown_attrs(line, len, attrs, state);
     fill_row(row, ATTR_EDIT);
@@ -739,28 +714,20 @@ static unsigned draw_text_line(const AppState *app,
         write_cell_attr(row, col + 1, line[col], attr);
     }
 
-    while (pos < app->text_len && app->text_buf[pos] != '\n') {
-        ++pos;
-    }
-
-    if (pos < app->text_len && app->text_buf[pos] == '\n') {
-        ++pos;
-    }
-
     return pos;
 }
 
-static unsigned draw_graphics_text_line(const AppState *app,
-                                        unsigned pos,
-                                        int row,
-                                        MarkdownState *state)
+static DocPos draw_graphics_text_line(const AppState *app,
+                                      DocPos pos,
+                                      int row,
+                                      MarkdownState *state)
 {
     char line[SCREEN_COLS];
     LineRenderInfo info;
-    unsigned line_start = pos;
+    DocPos line_start = pos;
     unsigned len;
     unsigned i;
-    unsigned next_pos;
+    DocPos next_pos;
     int height;
     int draw_col;
     int attr;
@@ -896,8 +863,8 @@ static unsigned draw_graphics_text_line(const AppState *app,
 
 static void draw_editor(const AppState *app)
 {
-    unsigned pos = app->view_top;
-    unsigned next_pos;
+    DocPos pos = app->view_top;
+    DocPos next_pos;
     MarkdownState state;
     int row;
     int height;
@@ -919,7 +886,7 @@ static void draw_editor(const AppState *app)
 }
 
 static void advance_state_over_line(const AppState *app,
-                                    unsigned pos,
+                                    DocPos pos,
                                     MarkdownState *state)
 {
     char line[SCREEN_COLS];
@@ -932,7 +899,7 @@ static void advance_state_over_line(const AppState *app,
 
 static void draw_graphics_line_covering_row(const AppState *app, int row)
 {
-    unsigned pos = app->view_top;
+    DocPos pos = app->view_top;
     MarkdownState state;
     int scan_row = EDIT_TOP_ROW;
     int height;
@@ -955,7 +922,7 @@ static void draw_graphics_line_covering_row(const AppState *app, int row)
 
 static void draw_editor_line_at_row(const AppState *app, int row)
 {
-    unsigned pos = app->view_top;
+    DocPos pos = app->view_top;
     int scan_row = EDIT_TOP_ROW;
     MarkdownState state;
 
@@ -966,34 +933,19 @@ static void draw_editor_line_at_row(const AppState *app, int row)
 
     compute_inline_state_at(app, app->view_top, &state);
 
-    while (scan_row < row && pos < app->text_len) {
-        while (pos < app->text_len && app->text_buf[pos] != '\n') {
-            if (!state.in_code &&
-                pos + 1 < app->text_len &&
-                app->text_buf[pos] == '*' &&
-                app->text_buf[pos + 1] == '*') {
-                state.in_bold = !state.in_bold;
-                pos += 2;
-                continue;
-            }
-            scan_inline_byte(&state,
-                             app->text_buf[pos],
-                             pos + 1 < app->text_len ? app->text_buf[pos + 1] : '\0');
-            ++pos;
-        }
-        if (pos < app->text_len && app->text_buf[pos] == '\n') {
-            ++pos;
-        }
+    while (scan_row < row && pos < doc_len(&app->doc)) {
+        advance_state_over_line(app, pos, &state);
+        pos = next_line_start(app, pos);
         ++scan_row;
     }
 
     draw_text_line(app, pos, row, &state);
 }
 
-static int ranges_intersect(unsigned a_start,
-                            unsigned a_end,
-                            unsigned b_start,
-                            unsigned b_end)
+static int ranges_intersect(DocPos a_start,
+                            DocPos a_end,
+                            DocPos b_start,
+                            DocPos b_end)
 {
     if (a_end < a_start) {
         a_end = a_start;
@@ -1007,9 +959,9 @@ static int ranges_intersect(unsigned a_start,
 
 static void draw_text_dirty_range(const AppState *app)
 {
-    unsigned pos = app->view_top;
-    unsigned line_start;
-    unsigned line_end;
+    DocPos pos = app->view_top;
+    DocPos line_start;
+    DocPos line_end;
     MarkdownState state;
     int row;
     int status_row = status_row_for_app(app);
@@ -1032,9 +984,9 @@ static void draw_text_dirty_range(const AppState *app)
 
 static void draw_graphics_dirty_range(const AppState *app)
 {
-    unsigned pos = app->view_top;
-    unsigned line_start;
-    unsigned line_end;
+    DocPos pos = app->view_top;
+    DocPos line_start;
+    DocPos line_end;
     MarkdownState state;
     int row = EDIT_TOP_ROW;
     int height;
@@ -1063,9 +1015,9 @@ static int graphics_cursor_col_from_line(const AppState *app)
     char line[SCREEN_COLS];
     LineRenderInfo info;
     MarkdownState state;
-    unsigned line_start;
+    DocPos line_start;
     unsigned len;
-    unsigned target;
+    DocPos target;
     unsigned i;
     int draw_col;
     int scale_x;
@@ -1128,9 +1080,9 @@ static int graphics_cursor_char_visible(const AppState *app)
 {
     char line[SCREEN_COLS];
     LineRenderInfo info;
-    unsigned line_start;
+    DocPos line_start;
     unsigned len;
-    unsigned target;
+    DocPos target;
 
     line_start = line_start_before(app, app->cursor_pos);
     read_line(app, line_start, line, &len);
@@ -1163,7 +1115,7 @@ int screen_ensure_cursor_visible(AppState *app)
 {
     int row;
     int status_row = status_row_for_app(app);
-    unsigned old_view_top = app->view_top;
+    DocPos old_view_top = app->view_top;
 
     while (app->cursor_pos < app->view_top) {
         app->view_top = previous_line_start(app, app->view_top);
@@ -1183,6 +1135,7 @@ void screen_place_cursor(const AppState *app)
     int row = cursor_row_from_view(app);
     int col = (int)line_col(app, app->cursor_pos) + 1;
     char cursor_ch = ' ';
+    char ch;
     int old_row;
     int status_row = status_row_for_app(app);
 
@@ -1216,9 +1169,10 @@ void screen_place_cursor(const AppState *app)
     }
 
     if (graphics_cursor_char_visible(app) &&
-        app->cursor_pos < app->text_len &&
-        app->text_buf[app->cursor_pos] != '\n') {
-        cursor_ch = app->text_buf[app->cursor_pos];
+        app->cursor_pos < doc_len(&app->doc) &&
+        doc_get_byte((Document *)&app->doc, app->cursor_pos, &ch) &&
+        ch != '\n') {
+        cursor_ch = ch;
     }
 
     write_graphics_char_attr(row, col, cursor_ch, ATTR_SELECTION);
