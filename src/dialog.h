@@ -76,5 +76,9 @@ void dialog_flush_input(void);
 void dialog_alert(const char *title, const char *message);
 int dialog_confirm(const char *title, const char *message,
                    const char *accept_label, const char *cancel_label);
+int dialog_choose_three(const char *title, const char *message,
+                        const char *first_label,
+                        const char *second_label,
+                        const char *third_label);
 
 #endif

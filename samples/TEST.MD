@@ -15,6 +15,11 @@ samples for testing the editor on DOS hardware.
 - Press F4 to toggle a list marker.
 - Press Ctrl+B or Ctrl+I with and without a selection.
 - Use Ctrl+L to open a file and Ctrl+S to save.
+- Press Ctrl+M to compare highlighted and plain-text rendering.
+- Press Ctrl+T to switch between the light and dark themes.
+- Press Ctrl+H to open the complete keyboard shortcut list.
+- Make a change and press Esc to test the Save, Exit, and Cancel choices.
+- Make a change and press Ctrl+L to test the Save, Load, and Cancel choices.
 
 ## ATX Headings
 

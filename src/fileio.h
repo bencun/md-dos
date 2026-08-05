@@ -5,6 +5,7 @@
 
 void file_load(AppState *app);
 void file_open_dialog(AppState *app);
-void file_save_dialog(AppState *app);
+int file_save_dialog(AppState *app);
+int file_request_exit(AppState *app);
 
 #endif

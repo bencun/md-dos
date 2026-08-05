@@ -16,7 +16,7 @@ The current implementation is a working text-mode prototype built with Open Watc
 Implemented now:
 
 - 80x25 text-mode UI.
-- Retained but paused VGA graphics rendering mode, still reachable via Ctrl+M for experiments.
+- Retained but paused VGA graphics rendering code with no user-facing shortcut.
 - Direct writes to VGA text memory at `B800:0000` for editor rendering.
 - BIOS calls only for setting video mode and cursor position.
 - Top toolbar with formatting help.
@@ -24,7 +24,8 @@ Implemented now:
 - Byte-oriented editing buffer with no UTF-8 handling.
 - Modal DOS-style Open and Save dialogs with editable path/name fields.
 - Separate sorted file and directory list boxes, parent-folder navigation, and drive paths.
-- Save overwrite confirmation, unsaved-change confirmation, and modal filesystem errors.
+- Save overwrite confirmation, guarded dirty-document loading, and modal filesystem errors.
+- Esc protects dirty documents with Save, Exit-without-saving, and Cancel choices.
 - Startup creates an empty untitled document unless a filename argument is given.
 - Selection with Shift+Arrow and word selection with Ctrl+Shift+Left/Right.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
@@ -33,7 +34,12 @@ Implemented now:
   and reference links, backslash escapes, inline code, bold, and italic.
 - Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
 - Markdown syntax markers are dimmed rather than hidden in text mode.
-- Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree and can still be toggled with Ctrl+M, but it is not part of the active product direction and should not be advertised in the UI.
+- Ctrl+M disables or enables Markdown highlighting. When disabled, text rendering
+  bypasses Markdown parsing and state reconstruction entirely.
+- Ctrl+T switches between the original light theme and a dark text-surface theme.
+  Both themes apply whether Markdown highlighting is enabled or disabled.
+- Ctrl+H opens a scrollable generic-dialog help view containing all shortcuts.
+- Graphics mode development is abandoned for now. The existing mode 12h code remains in the tree without a user-facing shortcut and is not part of the active product direction.
 - The retained graphics mode uses VGA mode 12h, 640x480, 16 colors, with a direct planar glyph blitter as an 80x40 fixed character grid using 8x12 cells.
 - The retained graphics renderer uses the BIOS 8x8 ROM font pointer, scales glyphs to 8x12, maps text attributes to a graphics palette, and contains an experimental WYSIWYG Markdown pass.
 - Dirty redraw model: cursor-only movement, dirty line-range redraw for selection/formatting/simple edits, full redraw for scrolling or layout-affecting changes.
@@ -51,15 +57,17 @@ Current key bindings:
 | F4 | Toggle list marker on current/selected line(s) |
 | Ctrl+B | Toggle bold markers around selection or insert bold markers at cursor |
 | Ctrl+I | Toggle italic markers around selection or insert italic markers at cursor |
-| Ctrl+L | Open the file browser |
+| Ctrl+L | Open the file browser, with Save/Load/Cancel when dirty |
 | Ctrl+S | Open the save dialog |
-| Ctrl+M | Hidden experimental toggle for retained graphics mode |
+| Ctrl+M | Toggle Markdown syntax highlighting |
+| Ctrl+T | Switch between light and dark themes |
+| Ctrl+H | Show the keyboard help dialog |
 | Shift+Arrow | Select text |
 | Ctrl+Left/Right | Move by one word |
 | Ctrl+Shift+Left/Right | Extend or reduce selection by one word |
 | Page Up | Scroll up by about 80% of the editor viewport |
 | Page Down | Scroll down by about 80% of the editor viewport |
-| Esc | Exit |
+| Esc | Exit, or show Save/Exit/Cancel when the document is dirty |
 
 ## Platform Baseline
 
@@ -196,7 +204,9 @@ This gives a distinctive look while preserving text-mode speed.
 
 ### Backend 3: VGA Graphics-Text Editor
 
-Development of this backend is abandoned for now. The code remains available behind the hidden Ctrl+M toggle so the experiment is not lost, but it is not part of the active UI or near-term roadmap.
+Development of this backend is abandoned for now. The code remains in the tree
+so the experiment is not lost, but it has no user-facing shortcut and is not
+part of the active UI or near-term roadmap.
 
 Likely mode:
 
@@ -303,6 +313,8 @@ src/
   editor.h
   fileio.c    Document load/save workflows and dialog integration.
   fileio.h
+  help.c      Scrollable keyboard-shortcut help dialog.
+  help.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
               Maps Markdown style classes to text and graphics attributes.
   screen.h
@@ -351,6 +363,17 @@ It provides:
 - Open-file existence checks and Save overwrite confirmation.
 - A 512-file and 128-directory conventional-memory listing budget. Oversized
   directories remain usable but report that only the first entries are shown.
+
+The keyboard help view also uses the generic dialog controls. Its scrollable
+list keeps the complete shortcut reference usable within an 80x25 display.
+
+Exiting a dirty document uses a generic three-button choice dialog. Save opens
+the normal Save browser and exits only after a successful write; Exit discards
+the unsaved changes; Cancel and closing either dialog return to the editor.
+
+Opening the Load browser while the current document is dirty first presents
+Save, Load, and Cancel. Save must complete successfully before the Load browser
+opens; Load proceeds without saving; Cancel returns directly to the editor.
 
 The browser temporarily changes DOS's current drive/directory while navigating,
 constructs an absolute selected path, and restores the editor's original working
@@ -496,9 +519,11 @@ Implemented scope:
 - Support Page Up and Page Down partial-page scrolling.
 - Support Shift+Arrow text selection and Ctrl+Shift+Left/Right word selection.
 - Save with Ctrl+S.
-- Load with Ctrl+L.
-- Retain the hidden Ctrl+M text/graphics rendering toggle for experiments.
-- Exit with Esc.
+- Load with Ctrl+L, guarded by Save/Load/Cancel when changes are unsaved.
+- Toggle syntax highlighting with Ctrl+M and bypass parser work while it is off.
+- Switch between light and dark text themes with Ctrl+T.
+- Show the complete keyboard help dialog with Ctrl+H.
+- Exit with Esc, guarded by Save/Exit/Cancel when changes are unsaved.
 - Show filename, dirty marker, file commands, and status message in the bottom bar.
 - Show formatting commands in the top bar.
 - Use direct VGA text-memory writes for editor rendering.

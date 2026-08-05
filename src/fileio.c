@@ -58,17 +58,25 @@ void file_load(AppState *app)
 
 void file_open_dialog(AppState *app)
 {
+    int choice;
+
     prepare_dialog_screen(app);
-    if (!file_dialog_run(FILE_DIALOG_OPEN, app->filename,
-                         selected_path, sizeof(selected_path))) {
-        app->screen_dirty = 1;
-        return;
+    if (app->dirty) {
+        choice = dialog_choose_three("Unsaved Changes",
+                                     "Save changes before loading another file?",
+                                     "  Save", "  Load", " Cancel");
+        if (choice == 1) {
+            if (!file_save_dialog(app)) {
+                return;
+            }
+        } else if (choice != 2) {
+            app->screen_dirty = 1;
+            return;
+        }
     }
 
-    if (app->dirty &&
-        !dialog_confirm("Unsaved Changes",
-                        "Discard changes and open the selected file?",
-                        " Discard", " Cancel")) {
+    if (!file_dialog_run(FILE_DIALOG_OPEN, app->filename,
+                         selected_path, sizeof(selected_path))) {
         app->screen_dirty = 1;
         return;
     }
@@ -80,13 +88,13 @@ void file_open_dialog(AppState *app)
     }
 }
 
-void file_save_dialog(AppState *app)
+int file_save_dialog(AppState *app)
 {
     prepare_dialog_screen(app);
     if (!file_dialog_run(FILE_DIALOG_SAVE, app->filename,
                          selected_path, sizeof(selected_path))) {
         app->screen_dirty = 1;
-        return;
+        return 0;
     }
 
     if (doc_save(&app->doc, selected_path)) {
@@ -97,7 +105,31 @@ void file_save_dialog(AppState *app)
     } else {
         dialog_alert("Save Error", "The file could not be saved.");
         strcpy(app->message, "Save failed");
+        app->screen_dirty = 1;
+        app->status_dirty = 0;
+        return 0;
     }
     app->screen_dirty = 1;
     app->status_dirty = 0;
+    return 1;
+}
+
+int file_request_exit(AppState *app)
+{
+    int choice;
+
+    if (!app->dirty) {
+        return 1;
+    }
+
+    prepare_dialog_screen(app);
+    choice = dialog_choose_three("Unsaved Changes",
+                                 "Save changes before exiting?",
+                                 "  Save", "  Exit", " Cancel");
+    if (choice == 1) {
+        return file_save_dialog(app);
+    }
+
+    app->screen_dirty = 1;
+    return choice == 2;
 }

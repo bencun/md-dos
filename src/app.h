@@ -28,6 +28,8 @@ typedef struct AppState {
     int line_dirty;
     int status_dirty;
     int selection_active;
+    int highlighting_enabled;
+    int dark_theme;
     int graphics_mode;
 } AppState;
 

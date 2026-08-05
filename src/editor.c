@@ -1,6 +1,7 @@
 #include "editor.h"
 
 #include "fileio.h"
+#include "help.h"
 
 #include <conio.h>
 #include <dos.h>
@@ -450,7 +451,7 @@ static void insert_char(AppState *app, char ch, int full_redraw)
     } else {
         app->cursor_line_next += 1;
     }
-    if (edit_changes_markdown_state(
+    if (app->highlighting_enabled && edit_changes_markdown_state(
             ch, app->cursor_pos - 1 - app->cursor_line_start)) {
         full_redraw = 1;
     }
@@ -477,9 +478,9 @@ static void backspace_char(AppState *app)
 
     byte_at(app, app->cursor_pos - 1, &ch);
     full_redraw = ch == '\n' ||
-        edit_changes_markdown_state(
+        (app->highlighting_enabled && edit_changes_markdown_state(
             ch, app->cursor_pos - 1 -
-                    line_start_before(app, app->cursor_pos - 1));
+                    line_start_before(app, app->cursor_pos - 1)));
     app->dirty_start = line_start_before(app, app->cursor_pos - 1);
     app->dirty_end = next_line_start(app, app->cursor_pos);
     if (!doc_delete(&app->doc, app->cursor_pos - 1, 1)) {
@@ -516,8 +517,8 @@ static void delete_char(AppState *app)
 
     byte_at(app, app->cursor_pos, &ch);
     full_redraw = ch == '\n' ||
-        edit_changes_markdown_state(
-            ch, app->cursor_pos - line_start_before(app, app->cursor_pos));
+        (app->highlighting_enabled && edit_changes_markdown_state(
+            ch, app->cursor_pos - line_start_before(app, app->cursor_pos)));
     app->dirty_start = line_start_before(app, app->cursor_pos);
     app->dirty_end = next_line_start(app, app->cursor_pos);
     if (!doc_delete(&app->doc, app->cursor_pos, 1)) {
@@ -834,7 +835,30 @@ void editor_init(AppState *app)
     app->line_dirty = 0;
     app->status_dirty = 0;
     app->selection_active = 0;
+    app->highlighting_enabled = 1;
+    app->dark_theme = 0;
     app->graphics_mode = 0;
+}
+
+static void toggle_highlighting(AppState *app)
+{
+    app->highlighting_enabled = !app->highlighting_enabled;
+    strcpy(app->message, app->highlighting_enabled ?
+           "Highlight on" : "Highlight off");
+    app->screen_dirty = 1;
+}
+
+static void toggle_theme(AppState *app)
+{
+    app->dark_theme = !app->dark_theme;
+    strcpy(app->message, app->dark_theme ? "Dark theme" : "Light theme");
+    app->screen_dirty = 1;
+}
+
+static void show_help(AppState *app)
+{
+    help_dialog_run();
+    app->screen_dirty = 1;
 }
 
 void editor_handle_key(AppState *app, int key)
@@ -846,7 +870,9 @@ void editor_handle_key(AppState *app, int key)
 
     switch (key) {
     case 27:
-        app->running = 0;
+        if (file_request_exit(app)) {
+            app->running = 0;
+        }
         break;
     case 8:
         backspace_char(app);
@@ -882,8 +908,15 @@ void editor_handle_input(AppState *app, int ascii, int scan)
     }
 
     if (ascii == 13 && scan == 0x32) {
-        app->graphics_mode = !app->graphics_mode;
-        app->screen_dirty = 1;
+        toggle_highlighting(app);
+        return;
+    }
+    if (ascii == 20 && scan == 0x14) {
+        toggle_theme(app);
+        return;
+    }
+    if (ascii == 8 && scan == 0x23) {
+        show_help(app);
         return;
     }
 

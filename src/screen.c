@@ -6,21 +6,6 @@
 #include <dos.h>
 #include <stdio.h>
 
-#define ATTR_EDIT 0x17
-#define ATTR_MARKUP 0x18
-#define ATTR_HEADING1 0x1f
-#define ATTR_HEADING2 0x1e
-#define ATTR_HEADING3 0x1b
-#define ATTR_BOLD 0x1f
-#define ATTR_ITALIC 0x1b
-#define ATTR_CODE 0x1a
-#define ATTR_LIST_MARKER 0x1e
-#define ATTR_QUOTE_MARKER 0x18
-#define ATTR_QUOTE_TEXT 0x19
-#define ATTR_RULE 0x18
-#define ATTR_LINK 0x1d
-#define ATTR_LINK_DEST 0x1a
-#define ATTR_SELECTION 0x71
 #define GRAPHICS_COLS 80
 #define GRAPHICS_ROWS 40
 #define GLYPH_W 8
@@ -47,6 +32,35 @@ typedef struct ScreenLineCache {
     int height;
 } ScreenLineCache;
 
+typedef struct ScreenTheme {
+    unsigned char edit;
+    unsigned char markup;
+    unsigned char heading1;
+    unsigned char heading2;
+    unsigned char heading3;
+    unsigned char bold;
+    unsigned char italic;
+    unsigned char code;
+    unsigned char list_marker;
+    unsigned char quote_marker;
+    unsigned char quote_text;
+    unsigned char rule;
+    unsigned char link;
+    unsigned char link_dest;
+    unsigned char selection;
+    unsigned char chrome;
+} ScreenTheme;
+
+static const ScreenTheme light_theme = {
+    0x17, 0x18, 0x1f, 0x1e, 0x1b, 0x1f, 0x1b, 0x1a,
+    0x1e, 0x18, 0x19, 0x18, 0x1d, 0x1a, 0x71, 0x70
+};
+
+static const ScreenTheme dark_theme = {
+    0x07, 0x08, 0x0f, 0x0e, 0x0b, 0x0f, 0x0b, 0x0a,
+    0x0e, 0x08, 0x09, 0x08, 0x0d, 0x0a, 0x70, 0x17
+};
+
 static int graphics_active = 0;
 static int last_cursor_row = -1;
 static int last_cursor_col = -1;
@@ -55,11 +69,17 @@ static ScreenLineCache view_cache[GRAPHICS_ROWS];
 static int view_cache_count = 0;
 static int view_cache_valid = 0;
 static int view_cache_graphics = 0;
+static int view_cache_highlighting = 0;
 static DocPos view_cache_top = 0;
 static DocPos view_cache_doc_len = 0;
 static unsigned long view_cache_revision = 0;
 static DocPos visibility_ring[GRAPHICS_ROWS];
 static unsigned short text_row_cells[SCREEN_COLS];
+
+static const ScreenTheme *theme_for_app(const AppState *app)
+{
+    return app->dark_theme ? &dark_theme : &light_theme;
+}
 
 static int find_cached_line(DocPos start)
 {
@@ -543,42 +563,47 @@ static int graphics_line_height_at(const AppState *app, DocPos pos)
     unsigned len;
     LineRenderInfo info;
 
+    if (!app->highlighting_enabled) {
+        return 1;
+    }
     read_line(app, pos, line, &len);
     analyze_line(line, len, &info);
     return graphics_line_height_for_info(&info);
 }
 
-static int markdown_attr(unsigned char style)
+static int markdown_attr(const AppState *app, unsigned char style)
 {
+    const ScreenTheme *theme = theme_for_app(app);
+
     switch (style) {
     case MD_STYLE_MARKUP:
-        return ATTR_MARKUP;
+        return theme->markup;
     case MD_STYLE_HEADING1:
-        return ATTR_HEADING1;
+        return theme->heading1;
     case MD_STYLE_HEADING2:
-        return ATTR_HEADING2;
+        return theme->heading2;
     case MD_STYLE_HEADING3:
-        return ATTR_HEADING3;
+        return theme->heading3;
     case MD_STYLE_BOLD:
-        return ATTR_BOLD;
+        return theme->bold;
     case MD_STYLE_ITALIC:
-        return ATTR_ITALIC;
+        return theme->italic;
     case MD_STYLE_CODE:
-        return ATTR_CODE;
+        return theme->code;
     case MD_STYLE_LIST_MARKER:
-        return ATTR_LIST_MARKER;
+        return theme->list_marker;
     case MD_STYLE_QUOTE_MARKER:
-        return ATTR_QUOTE_MARKER;
+        return theme->quote_marker;
     case MD_STYLE_QUOTE_TEXT:
-        return ATTR_QUOTE_TEXT;
+        return theme->quote_text;
     case MD_STYLE_RULE:
-        return ATTR_RULE;
+        return theme->rule;
     case MD_STYLE_LINK:
-        return ATTR_LINK;
+        return theme->link;
     case MD_STYLE_LINK_DEST:
-        return ATTR_LINK_DEST;
+        return theme->link_dest;
     default:
-        return ATTR_EDIT;
+        return theme->edit;
     }
 }
 
@@ -593,6 +618,9 @@ static void compute_markdown_state_at(const AppState *app,
     unsigned len;
 
     markdown_state_reset(state);
+    if (!app->highlighting_enabled) {
+        return;
+    }
     if (target_pos > DOC_PAGE_SIZE) {
         pos = target_pos - DOC_PAGE_SIZE;
         pos = line_start_before(app, pos);
@@ -653,12 +681,14 @@ static int cursor_row_from_view(const AppState *app)
     return row;
 }
 
-static void draw_toolbar(void)
+static void draw_toolbar(const AppState *app)
 {
-    fill_row(TOOLBAR_ROW, 0x70);
+    int attr = theme_for_app(app)->chrome;
+
+    fill_row(TOOLBAR_ROW, attr);
     draw_padded(TOOLBAR_ROW, 1,
-                " F1 H1 | F2 H2 | F3 H3 | F4 List | Ctrl+B Bold | Ctrl+I Italic ",
-                SCREEN_COLS, 0x70);
+                " F1 H1 | F2 H2 | F3 H3 | F4 List | ^B Bold | ^I Italic | ^H Help ",
+                SCREEN_COLS, attr);
 }
 
 static const char *display_filename(const char *path)
@@ -681,13 +711,17 @@ static void draw_status(const AppState *app)
 {
     char status[SCREEN_COLS + 1];
     int status_row = status_row_for_app(app);
+    int attr = theme_for_app(app)->chrome;
 
     sprintf(status,
-            " %.10s%c | Ctrl+L Load | Ctrl+S Save | Esc Exit | %.16s ",
+            " %-10.10s%c | ^L Load ^S Save | ^M Highlight:%-3s | ^T %-5s | %.13s",
             display_filename(app->filename),
-            app->dirty ? '*' : ' ', app->message);
-    fill_row(status_row, 0x70);
-    draw_padded(status_row, 1, status, SCREEN_COLS, 0x70);
+            app->dirty ? '*' : ' ',
+            app->highlighting_enabled ? "On" : "Off",
+            app->dark_theme ? "Dark" : "Light",
+            app->message);
+    fill_row(status_row, attr);
+    draw_padded(status_row, 1, status, SCREEN_COLS, attr);
 }
 
 static DocPos draw_text_line(const AppState *app,
@@ -705,10 +739,13 @@ static DocPos draw_text_line(const AppState *app,
     DocPos sel_start = 0;
     DocPos sel_end = 0;
     int has_selection = 0;
+    const ScreenTheme *theme = theme_for_app(app);
 
     len = read_line_prefix(app, pos, line);
 
-    markdown_highlight_line(line, len, styles, state, 0);
+    if (app->highlighting_enabled) {
+        markdown_highlight_line(line, len, styles, state, 0);
+    }
 
     if (app->selection_active && app->sel_anchor != app->cursor_pos) {
         if (app->sel_anchor < app->cursor_pos) {
@@ -722,13 +759,15 @@ static DocPos draw_text_line(const AppState *app,
     }
 
     for (col = 0; col < SCREEN_COLS; ++col) {
-        text_row_cells[col] = (unsigned short)(' ' | (ATTR_EDIT << 8));
+        text_row_cells[col] =
+            (unsigned short)(' ' | ((unsigned)theme->edit << 8));
     }
 
     for (col = 0; col < len; ++col) {
         attr = has_selection && line_start + col >= sel_start &&
-               line_start + col < sel_end ? ATTR_SELECTION :
-                                            markdown_attr(styles[col]);
+               line_start + col < sel_end ? theme->selection :
+               (app->highlighting_enabled ?
+                markdown_attr(app, styles[col]) : theme->edit);
         text_row_cells[col] =
             (unsigned short)((unsigned char)line[col] | (attr << 8));
     }
@@ -755,15 +794,28 @@ static DocPos draw_graphics_text_line(const AppState *app,
     int style;
     int scale_x;
     int scale_y;
+    const ScreenTheme *theme = theme_for_app(app);
 
     next_pos = read_line(app, pos, line, &len);
-    markdown_highlight_line(line, len, md_styles, state, 0);
-    analyze_line(line, len, &info);
+    if (app->highlighting_enabled) {
+        markdown_highlight_line(line, len, md_styles, state, 0);
+        analyze_line(line, len, &info);
+    } else {
+        for (i = 0; i < len; ++i) {
+            md_styles[i] = MD_STYLE_TEXT;
+        }
+        info.len = len;
+        info.content_start = 0;
+        info.heading_level = 0;
+        info.list_line = 0;
+        info.quote_line = 0;
+        info.rule_line = 0;
+    }
     height = graphics_line_height_for_info(&info);
 
     for (i = 0; i < (unsigned)height; ++i) {
         if (row + (int)i < status_row_for_app(app)) {
-            fill_row(row + (int)i, ATTR_EDIT);
+            fill_row(row + (int)i, theme->edit);
         }
     }
 
@@ -772,7 +824,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
             write_graphics_styled_char_attr(row,
                                             draw_col,
                                             '-',
-                                            ATTR_RULE,
+                                            theme->rule,
                                             GSTYLE_BOLD,
                                             1,
                                             1);
@@ -785,7 +837,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
         write_graphics_styled_char_attr(row,
                                         draw_col,
                                         7,
-                                        ATTR_LIST_MARKER,
+                                        theme->list_marker,
                                         GSTYLE_BOLD,
                                         1,
                                         1);
@@ -794,7 +846,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
         write_graphics_styled_char_attr(row,
                                         draw_col,
                                         '|',
-                                        ATTR_QUOTE_MARKER,
+                                        theme->quote_marker,
                                         GSTYLE_BOLD,
                                         1,
                                         1);
@@ -809,22 +861,22 @@ static DocPos draw_graphics_text_line(const AppState *app,
             continue;
         }
 
-        attr = markdown_attr(md_styles[i]);
+        attr = markdown_attr(app, md_styles[i]);
         style = 0;
         scale_x = 1;
         scale_y = 1;
 
         if (info.heading_level == 1) {
-            attr = ATTR_HEADING1;
+            attr = theme->heading1;
             style |= GSTYLE_BOLD;
             scale_x = 2;
             scale_y = 2;
         } else if (info.heading_level == 2) {
-            attr = ATTR_HEADING2;
+            attr = theme->heading2;
             style |= GSTYLE_BOLD;
             scale_y = 2;
         } else if (info.heading_level >= 3) {
-            attr = ATTR_HEADING3;
+            attr = theme->heading3;
             style |= GSTYLE_BOLD;
         }
         if (md_styles[i] == MD_STYLE_BOLD) {
@@ -834,7 +886,7 @@ static DocPos draw_graphics_text_line(const AppState *app,
         }
 
         if (pos_is_selected(app, line_start + i)) {
-            attr = ATTR_SELECTION;
+            attr = theme->selection;
             style = 0;
         }
 
@@ -866,9 +918,10 @@ static void draw_editor(const AppState *app)
     int status_row = status_row_for_app(app);
 
     markdown_state_reset(&state);
-    if (view_cache_valid &&
+    if (app->highlighting_enabled && view_cache_valid &&
         view_cache_revision == app->doc.revision &&
-        view_cache_graphics == app->graphics_mode) {
+        view_cache_graphics == app->graphics_mode &&
+        view_cache_highlighting == app->highlighting_enabled) {
         for (cache_index = 0; cache_index < view_cache_count; ++cache_index) {
             if (view_cache[cache_index].start == app->view_top) {
                 state = view_cache[cache_index].state;
@@ -877,7 +930,7 @@ static void draw_editor(const AppState *app)
             }
         }
     }
-    if (!state_found) {
+    if (app->highlighting_enabled && !state_found) {
         compute_markdown_state_at(app, app->view_top, &state);
     }
 
@@ -908,6 +961,7 @@ static void draw_editor(const AppState *app)
     view_cache_doc_len = doc_len(&app->doc);
     view_cache_revision = app->doc.revision;
     view_cache_graphics = app->graphics_mode;
+    view_cache_highlighting = app->highlighting_enabled;
     view_cache_valid = 1;
 }
 
@@ -919,6 +973,9 @@ static void advance_state_over_line(const AppState *app,
     unsigned char styles[SCREEN_COLS];
     unsigned len;
 
+    if (!app->highlighting_enabled) {
+        return;
+    }
     read_line(app, pos, line, &len);
     markdown_highlight_line(line, len, styles, state, 0);
 }
@@ -992,7 +1049,8 @@ static void draw_text_dirty_range(const AppState *app)
         adjust_cache_for_simple_edit(app);
     }
     if (!view_cache_valid || view_cache_top != app->view_top ||
-        view_cache_revision != app->doc.revision || view_cache_graphics) {
+        view_cache_revision != app->doc.revision || view_cache_graphics ||
+        view_cache_highlighting != app->highlighting_enabled) {
         draw_editor(app);
         return;
     }
@@ -1048,6 +1106,10 @@ static int graphics_cursor_col_from_line(const AppState *app)
     int draw_col;
     int scale_x;
 
+    if (!app->highlighting_enabled) {
+        draw_col = (int)(app->cursor_pos - app->cursor_line_start) + 1;
+        return draw_col > GRAPHICS_COLS ? GRAPHICS_COLS : draw_col;
+    }
     line_start = line_start_before(app, app->cursor_pos);
     read_line(app, line_start, line, &len);
     analyze_line(line, len, &info);
@@ -1096,6 +1158,9 @@ static int graphics_cursor_char_visible(const AppState *app)
     unsigned len;
     DocPos target;
 
+    if (!app->highlighting_enabled) {
+        return 1;
+    }
     line_start = line_start_before(app, app->cursor_pos);
     read_line(app, line_start, line, &len);
     analyze_line(line, len, &info);
@@ -1249,7 +1314,8 @@ void screen_place_cursor(const AppState *app)
         cursor_ch = ch;
     }
 
-    write_graphics_char_attr(row, col, cursor_ch, ATTR_SELECTION);
+    write_graphics_char_attr(row, col, cursor_ch,
+                             theme_for_app(app)->selection);
     last_cursor_row = row;
     last_cursor_col = col;
 }
@@ -1258,7 +1324,7 @@ void screen_redraw(AppState *app)
 {
     apply_display_mode(app);
     screen_ensure_cursor_visible(app);
-    draw_toolbar();
+    draw_toolbar(app);
     draw_editor(app);
     draw_status(app);
     screen_place_cursor(app);

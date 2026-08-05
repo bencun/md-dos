@@ -723,3 +723,28 @@ int dialog_confirm(const char *title, const char *message,
         }
     }
 }
+
+int dialog_choose_three(const char *title, const char *message,
+                        const char *first_label,
+                        const char *second_label,
+                        const char *third_label)
+{
+    DialogEvent event;
+
+    dialog_init(&message_dialog, title, 8, 10, 60, 9);
+    dialog_add_label(&message_dialog, 3, 3, 54, message);
+    dialog_add_button(&message_dialog, 1, 6, 10, 12, first_label);
+    dialog_add_button(&message_dialog, 2, 6, 24, 12, second_label);
+    dialog_add_button(&message_dialog, 3, 6, 38, 12, third_label);
+    dialog_set_focus(&message_dialog, 1);
+    dialog_draw(&message_dialog);
+    for (;;) {
+        dialog_read_event(&message_dialog, &event);
+        if (event.type == DIALOG_EVENT_CANCEL) {
+            return 0;
+        }
+        if (event.type == DIALOG_EVENT_ACTIVATE) {
+            return event.control_id;
+        }
+    }
+}
