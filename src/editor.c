@@ -69,6 +69,11 @@ static void mark_content_dirty(AppState *app, int full_redraw)
     }
 }
 
+static int is_inline_marker_char(char ch)
+{
+    return ch == '*' || ch == '`';
+}
+
 static void clear_selection(AppState *app)
 {
     if (app->selection_active) {
@@ -346,6 +351,9 @@ static void insert_char(AppState *app, char ch, int full_redraw)
     ++app->text_len;
     ++app->cursor_pos;
     app->text_buf[app->text_len] = '\0';
+    if (is_inline_marker_char(ch)) {
+        full_redraw = 1;
+    }
     mark_content_dirty(app, full_redraw);
 }
 
@@ -362,7 +370,8 @@ static void backspace_char(AppState *app)
         return;
     }
 
-    full_redraw = app->text_buf[app->cursor_pos - 1] == '\n';
+    full_redraw = app->text_buf[app->cursor_pos - 1] == '\n' ||
+                  is_inline_marker_char(app->text_buf[app->cursor_pos - 1]);
     memmove(&app->text_buf[app->cursor_pos - 1],
             &app->text_buf[app->cursor_pos],
             app->text_len - app->cursor_pos);
@@ -385,7 +394,8 @@ static void delete_char(AppState *app)
         return;
     }
 
-    full_redraw = app->text_buf[app->cursor_pos] == '\n';
+    full_redraw = app->text_buf[app->cursor_pos] == '\n' ||
+                  is_inline_marker_char(app->text_buf[app->cursor_pos]);
     memmove(&app->text_buf[app->cursor_pos],
             &app->text_buf[app->cursor_pos + 1],
             app->text_len - app->cursor_pos - 1);

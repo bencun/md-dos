@@ -25,6 +25,9 @@ Implemented now:
 - Startup auto-loads `C:\TEST.MD` when present.
 - Selection with Shift+Arrow.
 - Markdown toggles for H1/H2/H3, list, bold, and italic.
+- Text-mode visual Markdown styling for headings, list markers, blockquotes, horizontal rules, inline code, bold, and italic.
+- Inline Markdown visual state can span lines, so `**bold` on one line and `bold**` on a later line renders as one bold range.
+- Markdown syntax markers are dimmed rather than hidden in text mode.
 - Dirty redraw model: cursor-only movement, current-line redraw for simple edits, full redraw for scrolling or layout-affecting changes.
 - DOSBox-X-only build workflow using `scripts/build.sh`.
 
@@ -251,6 +254,7 @@ src/
   fileio.c    TEST.MD load/save.
   fileio.h
   screen.c    Text-mode rendering, B800 writes, toolbar/status, cursor placement.
+              Also contains the current lightweight Markdown visual styling pass.
   screen.h
 ```
 
