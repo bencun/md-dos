@@ -33,9 +33,6 @@ A very rough development workflow is in place:
 This workflow was setup so that agents can write and build the code and a human then tests it manually.
 
 
-## Known issues
-There's no line wrap or line scrolling... Yet.
-
 ## Other/future features
 
 ### [future improvement] Actual Markdown rendering
