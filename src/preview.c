@@ -1,44 +1,34 @@
 #include "preview.h"
 
 #include "fontpack.h"
+#include "prevlay.h"
 #include "vga12.h"
 
 #include <dos.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define PREVIEW_PAGE_COUNT 2
 #define PREVIEW_PATH_CAP 128
+#define PREVIEW_HISTORY_CAP 64
 
 #define COLOR_BLUE 1
-#define COLOR_GREEN 2
-#define COLOR_CYAN 3
-#define COLOR_RED 4
-#define COLOR_MAGENTA 5
-#define COLOR_BROWN 6
 #define COLOR_LIGHT_GRAY 7
 #define COLOR_DARK_GRAY 8
-#define COLOR_LIGHT_BLUE 9
-#define COLOR_LIGHT_GREEN 10
 #define COLOR_LIGHT_CYAN 11
 #define COLOR_LIGHT_RED 12
-#define COLOR_LIGHT_MAGENTA 13
-#define COLOR_YELLOW 14
 #define COLOR_WHITE 15
 
-typedef struct PreviewFaces {
-    const FontFace *body_regular;
-    const FontFace *body_bold;
-    const FontFace *body_italic;
-    const FontFace *body_bold_italic;
-    const FontFace *code;
-    const FontFace *h3_bold;
-    const FontFace *h3_bold_italic;
-    const FontFace *h2_bold;
-    const FontFace *h2_bold_italic;
-    const FontFace *h1_bold;
-    const FontFace *h1_bold_italic;
-} PreviewFaces;
+typedef struct PreviewHistoryEntry {
+    unsigned long page_number;
+    PreviewCheckpoint checkpoint;
+    int valid;
+} PreviewHistoryEntry;
+
+static const char *face_tags[PREVIEW_FONT_COUNT] = {
+    "BODYR15", "BODYB15", "BODYI15", "BODYX15", "CODE14",
+    "H3B18", "H3X18", "H2B22", "H2X22", "H1B28", "H1X28"
+};
 
 static char preview_font_path[PREVIEW_PATH_CAP] = "MDFONT.DAT";
 
@@ -76,24 +66,12 @@ void preview_set_program_path(const char *program_path)
 
 static int load_faces(const FontPack *pack, PreviewFaces *faces)
 {
-    faces->body_regular = fontpack_find(pack, "BODYR15");
-    faces->body_bold = fontpack_find(pack, "BODYB15");
-    faces->body_italic = fontpack_find(pack, "BODYI15");
-    faces->body_bold_italic = fontpack_find(pack, "BODYX15");
-    faces->code = fontpack_find(pack, "CODE14");
-    faces->h3_bold = fontpack_find(pack, "H3B18");
-    faces->h3_bold_italic = fontpack_find(pack, "H3X18");
-    faces->h2_bold = fontpack_find(pack, "H2B22");
-    faces->h2_bold_italic = fontpack_find(pack, "H2X22");
-    faces->h1_bold = fontpack_find(pack, "H1B28");
-    faces->h1_bold_italic = fontpack_find(pack, "H1X28");
+    unsigned i;
 
-    return faces->body_regular != NULL && faces->body_bold != NULL &&
-           faces->body_italic != NULL && faces->body_bold_italic != NULL &&
-           faces->code != NULL && faces->h3_bold != NULL &&
-           faces->h3_bold_italic != NULL && faces->h2_bold != NULL &&
-           faces->h2_bold_italic != NULL && faces->h1_bold != NULL &&
-           faces->h1_bold_italic != NULL;
+    for (i = 0; i < PREVIEW_FONT_COUNT; ++i) {
+        faces->face[i] = fontpack_find(pack, face_tags[i]);
+    }
+    return preview_faces_complete(faces);
 }
 
 static int draw_bytes(const FontFace *face, int x, int baseline,
@@ -119,112 +97,151 @@ static int draw_text(const FontFace *face, int x, int baseline,
                       (const unsigned char *)text, strlen(text));
 }
 
-static void draw_chrome(const PreviewFaces *faces, unsigned page)
+static const char *display_filename(const char *path)
+{
+    const char *name = path;
+
+    if (path == NULL || path[0] == '\0') {
+        return "UNTITLED";
+    }
+    while (*path != '\0') {
+        if (*path == '\\' || *path == '/' || *path == ':') {
+            name = path + 1;
+        }
+        ++path;
+    }
+    return name;
+}
+
+static void draw_chrome(const PreviewFaces *faces, const char *filename,
+                        unsigned long page_number, int at_end, int warning)
 {
     char page_label[24];
+    char name[25];
 
+    strncpy(name, display_filename(filename), sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
     vga12_fill_rect(0, 0, VGA12_WIDTH, 18, COLOR_DARK_GRAY);
-    draw_text(faces->code, 14, 14, COLOR_WHITE,
-              "MD-DOS READ-ONLY PREVIEW");
-    sprintf(page_label, "PAGE %u/%u", page + 1, PREVIEW_PAGE_COUNT);
-    draw_text(faces->code, 538, 14, COLOR_LIGHT_CYAN, page_label);
-    vga12_hline(24, 434, 592, COLOR_DARK_GRAY);
-    draw_text(faces->body_regular, 24, 461, COLOR_LIGHT_GRAY,
-              "Left/Right or PgUp/PgDn changes page   F5/Esc returns");
-}
-
-static void draw_typography_page(const PreviewFaces *faces)
-{
-    int x;
-    static const unsigned char cp437_sample[] = {
-        'C', 'P', '4', '3', '7', ':', ' ',
-        0x01, ' ', 0x03, ' ', 0x04, ' ', 0x05, ' ', 0x06, ' ',
-        0xdb, ' ', 0xb1, ' ', 0xc4, 0xc4, 0xbf
-    };
-
-    draw_text(faces->h1_bold, 42, 58, COLOR_WHITE,
-              "Markdown Preview");
-    draw_text(faces->h1_bold_italic, 42, 94, COLOR_LIGHT_CYAN,
-              "Bold italic heading");
-    draw_text(faces->h2_bold, 42, 130, COLOR_YELLOW,
-              "Heading 2 in Go Bold");
-    draw_text(faces->h2_bold_italic, 42, 160, COLOR_LIGHT_MAGENTA,
-              "Heading 2 bold italic");
-    draw_text(faces->h3_bold, 42, 190, COLOR_LIGHT_GREEN,
-              "Heading 3 renders crisply at 18 pixels");
-    draw_text(faces->h3_bold_italic, 42, 217, COLOR_LIGHT_CYAN,
-              "The same heading can carry emphasis");
-
-    x = draw_text(faces->body_regular, 42, 251, COLOR_LIGHT_GRAY,
-                  "Body text supports ");
-    x = draw_text(faces->body_bold, x, 251, COLOR_WHITE, "bold");
-    x = draw_text(faces->body_regular, x, 251, COLOR_LIGHT_GRAY, ", ");
-    x = draw_text(faces->body_italic, x, 251, COLOR_LIGHT_CYAN, "italic");
-    x = draw_text(faces->body_regular, x, 251, COLOR_LIGHT_GRAY, ", and ");
-    draw_text(faces->body_bold_italic, x, 251, COLOR_YELLOW,
-              "bold italic.");
-    draw_text(faces->body_regular, 42, 276, COLOR_LIGHT_GRAY,
-              "Proportional metrics, hinted bitmaps, direct VGA output.");
-
-    vga12_fill_rect(42, 294, 556, 48, COLOR_DARK_GRAY);
-    draw_text(faces->code, 58, 324, COLOR_LIGHT_GREEN,
-              "vga12_blit_glyph(face, glyph, x, baseline, color);");
-    draw_bytes(faces->body_regular, 42, 380, COLOR_WHITE,
-               cp437_sample, sizeof(cp437_sample));
-    draw_text(faces->body_italic, 42, 410, COLOR_LIGHT_CYAN,
-              "Font loading and planar blitting are live; layout is next.");
-}
-
-static void draw_cp437_page(const PreviewFaces *faces)
-{
-    unsigned char glyphs[16];
-    char label[8];
-    unsigned row;
-    unsigned column;
-    unsigned first;
-    int baseline;
-
-    draw_text(faces->h2_bold_italic, 42, 56, COLOR_WHITE,
-              "Complete CP437 coverage");
-    draw_text(faces->body_regular, 42, 80, COLOR_LIGHT_GRAY,
-              "IBM screen symbols, printable ASCII, and OEM characters");
-
-    baseline = 108;
-    for (row = 0; row < 16; ++row) {
-        if (row == 0) {
-            first = 1;
-        } else if (row == 1) {
-            first = 17;
-        } else {
-            first = 0x20 + (row - 2) * 16;
-        }
-        for (column = 0; column < 16; ++column) {
-            if (row == 1 && column == 15) {
-                glyphs[column] = 0x7f;
-            } else {
-                glyphs[column] = (unsigned char)(first + column);
-            }
-        }
-        sprintf(label, "%02X:", first);
-        draw_text(faces->code, 54, baseline, COLOR_LIGHT_CYAN, label);
-        draw_bytes(faces->code, 104, baseline, COLOR_WHITE,
-                   glyphs, sizeof(glyphs));
-        baseline += faces->code->line_advance;
-    }
-
-    draw_text(faces->body_italic, 42, 407, COLOR_YELLOW,
-              "Each DOS byte indexes one glyph record directly.");
-}
-
-static void draw_page(const PreviewFaces *faces, unsigned page)
-{
-    vga12_clear(COLOR_BLUE);
-    draw_chrome(faces, page);
-    if (page == 0) {
-        draw_typography_page(faces);
+    draw_text(faces->face[PREVIEW_FONT_CODE], 14, 14, COLOR_WHITE,
+              "MD-DOS PREVIEW");
+    draw_text(faces->face[PREVIEW_FONT_CODE], 150, 14, COLOR_LIGHT_CYAN,
+              name);
+    if (at_end) {
+        sprintf(page_label, "PAGE %lu END", page_number);
     } else {
-        draw_cp437_page(faces);
+        sprintf(page_label, "PAGE %lu", page_number);
     }
+    draw_text(faces->face[PREVIEW_FONT_CODE], 520, 14, COLOR_WHITE,
+              page_label);
+    vga12_hline(24, 434, 592, COLOR_DARK_GRAY);
+    if (warning) {
+        draw_text(faces->face[PREVIEW_FONT_BODY_REGULAR], 24, 461,
+                  COLOR_LIGHT_RED,
+                  "Preview stopped at an unreadable or overfull page");
+    } else {
+        draw_text(faces->face[PREVIEW_FONT_BODY_REGULAR], 24, 461,
+                  COLOR_LIGHT_GRAY,
+                  "PgUp/PgDn or Left/Right pages   Home first   F5/Esc returns");
+    }
+}
+
+static void render_page(const PreviewFaces *faces, const PreviewPage *page,
+                        const char *filename, unsigned long page_number)
+{
+    unsigned i;
+    const PreviewCommand *command;
+
+    vga12_clear(COLOR_BLUE);
+    draw_chrome(faces, filename, page_number, page->at_end,
+                page->truncated);
+    for (i = 0; i < page->command_count; ++i) {
+        command = &page->commands[i];
+        if (command->type == PREVIEW_COMMAND_RECT) {
+            vga12_fill_rect(command->x, command->y,
+                            command->width, command->height,
+                            command->color);
+        } else if (command->type == PREVIEW_COMMAND_HLINE) {
+            vga12_hline(command->x, command->y,
+                        command->width, command->color);
+        } else if (command->type == PREVIEW_COMMAND_TEXT &&
+                   command->font_role < PREVIEW_FONT_COUNT) {
+            draw_bytes(faces->face[command->font_role],
+                       command->x, command->y, command->color,
+                       page->text + command->text_offset,
+                       command->text_length);
+        }
+    }
+}
+
+static unsigned document_read(void *context, unsigned long pos,
+                              char *data, unsigned len)
+{
+    return doc_read((Document *)context, (DocPos)pos, data, len);
+}
+
+static void history_reset(PreviewHistoryEntry *history)
+{
+    unsigned i;
+
+    for (i = 0; i < PREVIEW_HISTORY_CAP; ++i) {
+        history[i].valid = 0;
+    }
+}
+
+static void history_store(PreviewHistoryEntry *history,
+                          unsigned long page_number,
+                          const PreviewCheckpoint *checkpoint)
+{
+    unsigned slot = (unsigned)(page_number % PREVIEW_HISTORY_CAP);
+
+    history[slot].page_number = page_number;
+    history[slot].checkpoint = *checkpoint;
+    history[slot].valid = 1;
+}
+
+static int history_find(const PreviewHistoryEntry *history,
+                        unsigned long page_number,
+                        PreviewCheckpoint *checkpoint)
+{
+    unsigned slot = (unsigned)(page_number % PREVIEW_HISTORY_CAP);
+
+    if (!history[slot].valid ||
+        history[slot].page_number != page_number) {
+        return 0;
+    }
+    *checkpoint = history[slot].checkpoint;
+    return 1;
+}
+
+static int checkpoint_for_page(const PreviewSource *source,
+                               const PreviewFaces *faces,
+                               PreviewPage *page,
+                               PreviewHistoryEntry *history,
+                               unsigned long wanted,
+                               PreviewCheckpoint *checkpoint)
+{
+    PreviewCheckpoint scan;
+    PreviewCheckpoint following;
+    unsigned long page_number = 1;
+
+    if (history_find(history, wanted, checkpoint)) {
+        return 1;
+    }
+    preview_checkpoint_reset(&scan);
+    while (page_number < wanted) {
+        if (!preview_layout_page(source, faces, &scan,
+                                 page, &following) ||
+            page->at_end ||
+            (following.source_pos == scan.source_pos &&
+             following.skip_rows == scan.skip_rows)) {
+            return 0;
+        }
+        scan = following;
+        ++page_number;
+        history_store(history, page_number, &scan);
+    }
+    *checkpoint = scan;
+    return 1;
 }
 
 static void read_key(int *ascii, int *scan)
@@ -237,12 +254,19 @@ static void read_key(int *ascii, int *scan)
     *scan = regs.h.ah;
 }
 
-int preview_run(char *message, unsigned message_cap)
+int preview_run(Document *document, const char *filename,
+                char *message, unsigned message_cap)
 {
     FontPack pack;
     PreviewFaces faces;
+    PreviewSource source;
+    PreviewCheckpoint current;
+    PreviewCheckpoint following;
+    PreviewPage *page = NULL;
+    PreviewHistoryEntry *history = NULL;
     char error[48];
-    unsigned page = 0;
+    unsigned long page_number = 1;
+    unsigned long target;
     int ascii;
     int scan;
     int redraw = 1;
@@ -263,37 +287,81 @@ int preview_run(char *message, unsigned message_cap)
         fontpack_free(&pack);
         return 0;
     }
+    page = (PreviewPage *)malloc(sizeof(*page));
+    history = (PreviewHistoryEntry *)malloc(
+        PREVIEW_HISTORY_CAP * sizeof(*history));
+    if (page == NULL || history == NULL) {
+        free(page);
+        free(history);
+        copy_message(message, message_cap, "Not enough memory for Preview");
+        fontpack_free(&pack);
+        return 0;
+    }
+
+    source.context = document;
+    source.read = document_read;
+    source.length = doc_len(document);
+    preview_checkpoint_reset(&current);
+    history_reset(history);
+    history_store(history, page_number, &current);
+    if (!preview_layout_page(&source, &faces, &current,
+                             page, &following)) {
+        copy_message(message, message_cap, "Preview layout failed");
+        free(page);
+        free(history);
+        fontpack_free(&pack);
+        return 0;
+    }
     if (!vga12_enter()) {
         vga12_leave();
         copy_message(message, message_cap, "VGA mode 12h unavailable");
+        free(page);
+        free(history);
         fontpack_free(&pack);
         return 0;
     }
 
     while (running) {
         if (redraw) {
-            draw_page(&faces, page);
+            if (!preview_layout_page(&source, &faces, &current,
+                                     page, &following)) {
+                page->truncated = 1;
+            }
+            render_page(&faces, page, filename, page_number);
             redraw = 0;
         }
         read_key(&ascii, &scan);
         if (ascii == 27 || (ascii == 0 && scan == 63)) {
             running = 0;
         } else if (ascii == 0 &&
-                   (scan == 73 || scan == 75 || scan == 71)) {
-            if (page > 0) {
-                --page;
-                redraw = 1;
+                   (scan == 73 || scan == 75)) {
+            if (page_number > 1) {
+                target = page_number - 1;
+                if (checkpoint_for_page(&source, &faces, page, history,
+                                        target, &current)) {
+                    page_number = target;
+                    redraw = 1;
+                }
             }
         } else if (ascii == 0 &&
-                   (scan == 81 || scan == 77 || scan == 79)) {
-            if (page + 1 < PREVIEW_PAGE_COUNT) {
-                ++page;
+                   (scan == 81 || scan == 77)) {
+            if (!page->at_end && !page->truncated) {
+                current = following;
+                ++page_number;
+                history_store(history, page_number, &current);
                 redraw = 1;
             }
+        } else if (ascii == 0 && scan == 71) {
+            preview_checkpoint_reset(&current);
+            page_number = 1;
+            history_store(history, page_number, &current);
+            redraw = 1;
         }
     }
 
     vga12_leave();
+    free(page);
+    free(history);
     fontpack_free(&pack);
     copy_message(message, message_cap, "Preview closed");
     return 1;

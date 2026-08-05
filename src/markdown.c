@@ -355,6 +355,9 @@ static unsigned style_link(const char *line, unsigned len, unsigned start,
 static unsigned active_inline_style(const MarkdownState *state,
                                     unsigned char base)
 {
+    if (state->in_bold && state->in_italic) {
+        return MD_STYLE_BOLD_ITALIC;
+    }
     if (state->in_bold) {
         return MD_STYLE_BOLD;
     }

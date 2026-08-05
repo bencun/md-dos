@@ -424,6 +424,8 @@ static int markdown_attr(const AppState *app, unsigned char style)
         return theme->bold;
     case MD_STYLE_ITALIC:
         return theme->italic;
+    case MD_STYLE_BOLD_ITALIC:
+        return theme->bold;
     case MD_STYLE_CODE:
         return theme->code;
     case MD_STYLE_LIST_MARKER:

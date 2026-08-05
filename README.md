@@ -33,15 +33,11 @@ A very rough development workflow is in place:
 This workflow was setup so that agents can write and build the code and a human then tests it manually.
 
 
-## Other/future features
+## Markdown Preview
 
-### [future improvement] Actual Markdown rendering
-
-No actual document Markdown rendering yet. Editing and syntax highlighting
-remain in text mode; the F5 graphics screen is currently a renderer diagnostic.
-
-F5 now opens the first read-only Preview foundation in VGA mode 12h at
-640x480x16. It loads the pinned, freely redistributable Go bitmap family from
-`MDFONT.DAT` and displays typography and CP437 diagnostic pages through the
-new planar VGA backend. It does not render the current Markdown document yet;
-the semantic parser and paginated layout engine are the next phase.
+F5 opens the current document, including unsaved edits, as a read-only
+640x480x16 VGA Preview. It uses proportional Go bitmap faces for headings,
+body emphasis, links, and monospaced code; hides Markdown syntax and link
+destinations; and renders lists, blockquotes, rules, and code blocks. Page with
+Left/Right or Page Up/Page Down, press Home for the first page, and use F5 or
+Esc to return to the unchanged text-mode editor.

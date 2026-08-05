@@ -44,12 +44,13 @@ static void expect_span(const char *line, const char *text,
 
 static void test_inline(void)
 {
-    const char *line = "*italic* **bold** \\*literal*";
+    const char *line = "*italic* **bold** ***both*** \\*literal*";
 
     markdown_state_reset(&state);
     highlight(line);
     expect_span(line, "italic", MD_STYLE_ITALIC);
     expect_span(line, "bold", MD_STYLE_BOLD);
+    expect_span(line, "both", MD_STYLE_BOLD_ITALIC);
     expect_span(line, "literal", MD_STYLE_TEXT);
     if (styles[find_text(line, "\\*")] != MD_STYLE_MARKUP) {
         fail("escape marker is not highlighted");
