@@ -9,6 +9,8 @@ Basically fully written with Codex.
 
 I have an Amstrad ALT-386SX 16MHz with 4MB of RAM that has a great keyboard that I'd like to use for distraction-free writing.
 
+**Still untested on real hardware, ran only in Dosbox-X.**
+
 ## Development
 Developed on Mac, you'll have to set up your own development environment differently on other platforms.
 
