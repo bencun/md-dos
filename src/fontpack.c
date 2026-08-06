@@ -49,6 +49,7 @@ void fontpack_init(FontPack *pack)
         pack->faces[i].block_size = 0;
         pack->faces[i].bitmap_size = 0;
         pack->faces[i].bitmap_start = 0;
+        pack->faces[i].bits_per_pixel = 0;
     }
 }
 
@@ -93,10 +94,17 @@ static int validate_face(FontFace *face)
     unsigned bitmap_size;
     unsigned bitmap_start;
     unsigned byte_value;
+    unsigned bits_per_pixel;
 
     if (face->block_size < FACE_HEADER_SIZE ||
-        memcmp(block, "FACE", 4) != 0 || block[4] != 1 ||
-        block[9] != 0) {
+        memcmp(block, "FACE", 4) != 0) {
+        return 0;
+    }
+    if (block[4] == 1 && block[9] == 0) {
+        bits_per_pixel = 1;
+    } else if (block[4] == 2 && block[9] == 2) {
+        bits_per_pixel = 2;
+    } else {
         return 0;
     }
 
@@ -125,7 +133,8 @@ static int validate_face(FontFace *face)
             (unsigned long)glyph_offset +
             (unsigned long)height * (unsigned long)row_bytes;
 
-        if (width > row_bytes * 8U || glyph_end > bitmap_size ||
+        if (width * bits_per_pixel > row_bytes * 8U ||
+            glyph_end > bitmap_size ||
             (byte_value != 0 && advance == 0)) {
             return 0;
         }
@@ -135,6 +144,7 @@ static int validate_face(FontFace *face)
     face->ascent = block[6];
     face->descent = block[7];
     face->line_advance = block[8];
+    face->bits_per_pixel = (unsigned char)bits_per_pixel;
     face->bitmap_size = (unsigned short)bitmap_size;
     face->bitmap_start = (unsigned short)bitmap_start;
     return 1;
@@ -152,6 +162,7 @@ int fontpack_load(FontPack *pack, const char *filename,
     unsigned directory_size;
     unsigned long recorded_size;
     unsigned long expected_offset;
+    unsigned pack_version;
     unsigned i;
     unsigned j;
     int ok = 0;
@@ -175,8 +186,14 @@ int fontpack_load(FontPack *pack, const char *filename,
     face_count = header[5];
     directory_size = read_u16(header + 6);
     recorded_size = read_u32(header + 8);
-    if (memcmp(header, "MDF1", 4) != 0 || header[4] != 1 ||
-        face_count == 0 || face_count > FONT_PACK_MAX_FACES ||
+    if (memcmp(header, "MDF1", 4) == 0 && header[4] == 1) {
+        pack_version = 1;
+    } else if (memcmp(header, "MDF2", 4) == 0 && header[4] == 2) {
+        pack_version = 2;
+    } else {
+        goto done;
+    }
+    if (face_count == 0 || face_count > FONT_PACK_MAX_FACES ||
         directory_size != PACK_DIRECTORY_SIZE ||
         recorded_size != (unsigned long)actual_size ||
         read_u32(header + 12) != 0) {
@@ -228,7 +245,9 @@ int fontpack_load(FontPack *pack, const char *filename,
             goto done;
         }
         strcpy(face->tag, directory[i].tag);
-        if (!validate_face(face)) {
+        if (!validate_face(face) ||
+            (pack_version == 1 && face->bits_per_pixel != 1) ||
+            (pack_version == 2 && face->bits_per_pixel != 2)) {
             goto done;
         }
         pack->face_count = i + 1;
@@ -276,5 +295,6 @@ int fontpack_glyph(const FontFace *face, unsigned char byte_value,
     glyph->top_bearing = (signed char)record[5];
     glyph->advance = record[6];
     glyph->row_bytes = record[7];
+    glyph->bits_per_pixel = face->bits_per_pixel;
     return 1;
 }

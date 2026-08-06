@@ -9,6 +9,7 @@
 #define PREVIEW_TOP 30
 #define PREVIEW_BOTTOM 430
 
+#define COLOR_BLUE 1
 #define COLOR_LIGHT_GRAY 7
 #define COLOR_DARK_GRAY 8
 #define COLOR_LIGHT_BLUE 9
@@ -75,6 +76,7 @@ static unsigned marker_width(const PreviewFaces *faces,
 static int add_command(PreviewPage *page, unsigned char type,
                        int x, int y, int width, int height,
                        unsigned char role, unsigned char color,
+                       unsigned char background,
                        const unsigned char *text, unsigned length)
 {
     PreviewCommand *command;
@@ -91,6 +93,7 @@ static int add_command(PreviewPage *page, unsigned char type,
     command->height = (short)height;
     command->font_role = role;
     command->color = color;
+    command->background = background;
     command->text_offset = (unsigned short)page->text_length;
     command->text_length = (unsigned short)length;
     if (length > 0) {
@@ -102,24 +105,25 @@ static int add_command(PreviewPage *page, unsigned char type,
 
 static int add_text(PreviewPage *page, int x, int baseline,
                     unsigned char role, unsigned char color,
+                    unsigned char background,
                     const unsigned char *text, unsigned length)
 {
     return add_command(page, PREVIEW_COMMAND_TEXT, x, baseline, 0, 0,
-                       role, color, text, length);
+                       role, color, background, text, length);
 }
 
 static int add_rect(PreviewPage *page, int x, int y, int width, int height,
                     unsigned char color)
 {
     return add_command(page, PREVIEW_COMMAND_RECT, x, y, width, height,
-                       0, color, NULL, 0);
+                       0, color, 0, NULL, 0);
 }
 
 static int add_hline(PreviewPage *page, int x, int y, int width,
                      unsigned char color)
 {
     return add_command(page, PREVIEW_COMMAND_HLINE, x, y, width, 1,
-                       0, color, NULL, 0);
+                       0, color, 0, NULL, 0);
 }
 
 void preview_checkpoint_reset(PreviewCheckpoint *checkpoint)
@@ -540,7 +544,7 @@ static int emit_row(PreviewPage *page, const PreviewFaces *faces,
     if (marker_length > 0) {
         list_width = marker_width(faces, marker, marker_length);
         if (!add_text(page, x - (int)list_width - 6, baseline,
-                      PREVIEW_FONT_BODY_BOLD, COLOR_YELLOW,
+                      PREVIEW_FONT_BODY_BOLD, COLOR_YELLOW, COLOR_BLUE,
                       marker, marker_length)) {
             return 0;
         }
@@ -562,6 +566,9 @@ static int emit_row(PreviewPage *page, const PreviewFaces *faces,
             return 0;
         }
         if (!add_text(page, pen, baseline, role, color,
+                      (unsigned char)((block->code_block ||
+                                       role == PREVIEW_FONT_CODE) ?
+                                      COLOR_DARK_GRAY : COLOR_BLUE),
                       visible_bytes + i, run_end - i)) {
             return 0;
         }
@@ -600,7 +607,7 @@ static void add_empty_message(PreviewPage *page, const PreviewFaces *faces,
                                        sizeof(hidden_text) - 1;
 
     add_text(page, 210, PREVIEW_TOP + face->ascent + 30,
-             PREVIEW_FONT_BODY_ITALIC, COLOR_LIGHT_CYAN,
+             PREVIEW_FONT_BODY_ITALIC, COLOR_LIGHT_CYAN, COLOR_BLUE,
              text, length);
 }
 

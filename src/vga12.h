@@ -14,6 +14,6 @@ void vga12_fill_rect(int x, int y, int width, int height,
                      unsigned char color);
 void vga12_hline(int x, int y, int width, unsigned char color);
 void vga12_blit_glyph(const FontGlyph *glyph, int x, int baseline,
-                      unsigned char color);
+                      const unsigned char colors[4]);
 
 #endif

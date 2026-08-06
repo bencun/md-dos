@@ -4,8 +4,8 @@
 #include <string.h>
 
 static const char *expected_tags[] = {
-    "BODYR15", "BODYB15", "BODYI15", "BODYX15", "CODE14",
-    "H3B18", "H3X18", "H2B22", "H2X22", "H1B28", "H1X28"
+    "BODYR16", "BODYB16", "BODYI16", "BODYX16", "CODE15",
+    "H3B19", "H3X19", "H2B24", "H2X24", "H1B30", "H1X30"
 };
 
 static int fail(FontPack *pack, const char *message)
@@ -17,7 +17,10 @@ static int fail(FontPack *pack, const char *message)
 
 int main(int argc, char **argv)
 {
-    const char *path = argc > 1 ? argv[1] : "assets/MDFONT.DAT";
+    int allow_variant = argc == 3 &&
+                        strcmp(argv[1], "--allow-size-variants") == 0;
+    const char *path = allow_variant ? argv[2] :
+                       (argc > 1 ? argv[1] : "assets/MDFONT.DAT");
     FontPack pack;
     const FontFace *face;
     FontGlyph glyph;
@@ -39,19 +42,26 @@ int main(int argc, char **argv)
         }
     }
 
-    face = fontpack_find(&pack, "BODYR15");
-    if (face->pixel_size != 15 || face->ascent != 15 ||
-        face->descent != 4 || face->line_advance != 19) {
-        return fail(&pack, "BODYR15 metrics changed unexpectedly");
+    face = fontpack_find(&pack, "BODYR16");
+    if ((!allow_variant &&
+         (face->pixel_size != 16 || face->ascent != 16 ||
+          face->descent != 4 || face->line_advance != 20 ||
+          face->bits_per_pixel != 2)) ||
+        (allow_variant &&
+         (face->pixel_size == 0 || face->ascent == 0 ||
+          face->descent == 0 || face->line_advance == 0 ||
+          (face->bits_per_pixel != 1 && face->bits_per_pixel != 2)))) {
+        return fail(&pack, "BODYR16 metrics changed unexpectedly");
     }
     if (!fontpack_glyph(face, (unsigned char)'A', &glyph) ||
         glyph.bitmap == NULL || glyph.width == 0 || glyph.height == 0 ||
-        glyph.advance == 0 || glyph.row_bytes == 0) {
-        return fail(&pack, "BODYR15 A glyph is invalid");
+        glyph.advance == 0 || glyph.row_bytes == 0 ||
+        glyph.bits_per_pixel != face->bits_per_pixel) {
+        return fail(&pack, "BODYR16 A glyph is invalid");
     }
     if (!fontpack_glyph(face, (unsigned char)0xdb, &glyph) ||
         glyph.width == 0 || glyph.height == 0) {
-        return fail(&pack, "BODYR15 CP437 block glyph is invalid");
+        return fail(&pack, "BODYR16 CP437 block glyph is invalid");
     }
 
     fontpack_free(&pack);

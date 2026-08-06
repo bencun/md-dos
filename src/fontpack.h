@@ -12,6 +12,7 @@ typedef struct FontGlyph {
     signed char top_bearing;
     unsigned char advance;
     unsigned char row_bytes;
+    unsigned char bits_per_pixel;
 } FontGlyph;
 
 typedef struct FontFace {
@@ -20,6 +21,7 @@ typedef struct FontFace {
     unsigned char ascent;
     unsigned char descent;
     unsigned char line_advance;
+    unsigned char bits_per_pixel;
     unsigned short bitmap_size;
     unsigned short bitmap_start;
     unsigned short block_size;
