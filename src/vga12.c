@@ -180,7 +180,7 @@ void vga12_hline(int x, int y, int width, unsigned char color)
 }
 
 void vga12_blit_glyph(const FontGlyph *glyph, int x, int baseline,
-                      unsigned char color)
+                      const unsigned char colors[4])
 {
     unsigned char masks[VGA_MAX_GLYPH_BYTES];
     int left;
@@ -193,6 +193,7 @@ void vga12_blit_glyph(const FontGlyph *glyph, int x, int baseline,
     int last_byte;
     int byte_count;
     int mask_index;
+    unsigned draw_level;
     const unsigned char *source;
 
     if (glyph == NULL || glyph->width == 0 || glyph->height == 0) {
@@ -205,41 +206,72 @@ void vga12_blit_glyph(const FontGlyph *glyph, int x, int baseline,
         return;
     }
 
-    prepare_mask_writes(color);
-    for (source_row = 0; source_row < glyph->height; ++source_row) {
-        screen_y = top + source_row;
-        if (screen_y < 0 || screen_y >= VGA12_HEIGHT) {
+    for (draw_level = glyph->bits_per_pixel == 1 ? 3U : 1U;
+         draw_level <= 3U; ++draw_level) {
+        unsigned prior_level;
+        int duplicate_color = 0;
+
+        if (colors[draw_level] == colors[0]) {
             continue;
         }
-        first_byte = left < 0 ? 0 : left >> 3;
-        last_byte = left + glyph->width - 1;
-        if (last_byte >= VGA12_WIDTH) {
-            last_byte = VGA12_WIDTH - 1;
+        for (prior_level = 1; prior_level < draw_level; ++prior_level) {
+            if (colors[prior_level] != colors[0] &&
+                colors[prior_level] == colors[draw_level]) {
+                duplicate_color = 1;
+                break;
+            }
         }
-        last_byte >>= 3;
-        byte_count = last_byte - first_byte + 1;
-        if (byte_count <= 0 || byte_count > VGA_MAX_GLYPH_BYTES) {
+        if (duplicate_color) {
             continue;
         }
-        memset(masks, 0, (unsigned)byte_count);
-        source = glyph->bitmap +
-                 (unsigned)source_row * glyph->row_bytes;
-        for (source_column = 0; source_column < glyph->width;
-             ++source_column) {
-            if ((source[source_column >> 3] &
-                 (0x80U >> (source_column & 7))) == 0) {
+
+        prepare_mask_writes(colors[draw_level]);
+        for (source_row = 0; source_row < glyph->height; ++source_row) {
+            screen_y = top + source_row;
+            if (screen_y < 0 || screen_y >= VGA12_HEIGHT) {
                 continue;
             }
-            screen_x = left + source_column;
-            if (screen_x >= 0 && screen_x < VGA12_WIDTH) {
-                masks[(screen_x >> 3) - first_byte] |=
-                    (unsigned char)(0x80U >> (screen_x & 7));
+            first_byte = left < 0 ? 0 : left >> 3;
+            last_byte = left + glyph->width - 1;
+            if (last_byte >= VGA12_WIDTH) {
+                last_byte = VGA12_WIDTH - 1;
             }
-        }
-        for (mask_index = 0; mask_index < byte_count; ++mask_index) {
-            write_mask((unsigned)screen_y * VGA_BYTES_PER_LINE +
-                       (unsigned)(first_byte + mask_index),
-                       masks[mask_index]);
+            last_byte >>= 3;
+            byte_count = last_byte - first_byte + 1;
+            if (byte_count <= 0 || byte_count > VGA_MAX_GLYPH_BYTES) {
+                continue;
+            }
+            memset(masks, 0, (unsigned)byte_count);
+            source = glyph->bitmap +
+                     (unsigned)source_row * glyph->row_bytes;
+            for (source_column = 0; source_column < glyph->width;
+                 ++source_column) {
+                unsigned source_level;
+
+                if (glyph->bits_per_pixel == 1) {
+                    source_level =
+                        (source[source_column >> 3] &
+                         (0x80U >> (source_column & 7))) != 0 ? 3U : 0U;
+                } else {
+                    source_level =
+                        (source[source_column >> 2] >>
+                         (6U - ((unsigned)source_column & 3U) * 2U)) & 3U;
+                }
+                if (source_level == 0 ||
+                    colors[source_level] != colors[draw_level]) {
+                    continue;
+                }
+                screen_x = left + source_column;
+                if (screen_x >= 0 && screen_x < VGA12_WIDTH) {
+                    masks[(screen_x >> 3) - first_byte] |=
+                        (unsigned char)(0x80U >> (screen_x & 7));
+                }
+            }
+            for (mask_index = 0; mask_index < byte_count; ++mask_index) {
+                write_mask((unsigned)screen_y * VGA_BYTES_PER_LINE +
+                           (unsigned)(first_byte + mask_index),
+                           masks[mask_index]);
+            }
         }
     }
 }

@@ -21,6 +21,7 @@
 
 typedef struct PreviewTheme {
     const char *name;
+    int antialias;
     unsigned char palette[16 * 3];
 } PreviewTheme;
 
@@ -31,13 +32,14 @@ typedef struct PreviewHistoryEntry {
 } PreviewHistoryEntry;
 
 static const char *face_tags[PREVIEW_FONT_COUNT] = {
-    "BODYR15", "BODYB15", "BODYI15", "BODYX15", "CODE14",
-    "H3B18", "H3X18", "H2B22", "H2X22", "H1B28", "H1X28"
+    "BODYR16", "BODYB16", "BODYI16", "BODYX16", "CODE15",
+    "H3B19", "H3X19", "H2B24", "H2X24", "H1B30", "H1X30"
 };
 
 static const PreviewTheme preview_themes[] = {
     {
         "Retro",
+        0,
         {
              0,  0,  0,   0,  0, 42,   0, 42,  0,   0, 42, 42,
             42,  0,  0,  42,  0, 42,  42, 21,  0,  42, 42, 42,
@@ -47,19 +49,21 @@ static const PreviewTheme preview_themes[] = {
     },
     {
         "Light",
+        1,
         {
-             0,  0,  0,  58, 58, 56,  18, 24, 20,  18, 23, 24,
+             0,  0,  0,  58, 58, 56,  18, 24, 20,  25, 26, 26,
             32, 12, 12,  25, 16, 25,  30, 25, 18,   9, 10, 11,
-            48, 48, 46,  28, 31, 35,   8, 23, 18,  10, 20, 30,
+            44, 44, 43,  28, 31, 35,   8, 23, 18,  10, 20, 30,
             38, 12, 12,  27, 18, 28,  30, 24, 11,   2,  3,  4
         }
     },
     {
         "Dark",
+        1,
         {
-             0,  0,  0,   4,  5,  7,  22, 29, 25,  23, 28, 30,
+             0,  0,  0,   4,  5,  7,  20, 22, 22,  23, 28, 30,
             34, 17, 17,  30, 23, 31,  34, 31, 24,  51, 51, 49,
-            12, 13, 15,  26, 30, 36,  39, 52, 45,  40, 48, 58,
+            12, 13, 15,  32, 36, 35,  39, 52, 45,  40, 48, 58,
             56, 30, 30,  48, 40, 50,  55, 51, 39,  63, 63, 61
         }
     }
@@ -113,16 +117,77 @@ static int load_faces(const FontPack *pack, PreviewFaces *faces)
     return preview_faces_complete(faces);
 }
 
+static unsigned char nearest_palette_color(const PreviewTheme *theme,
+                                           unsigned red, unsigned green,
+                                           unsigned blue)
+{
+    unsigned char best = 0;
+    unsigned best_distance = 65535U;
+    unsigned i;
+
+    for (i = 0; i < 16; ++i) {
+        int dr = (int)theme->palette[i * 3] - (int)red;
+        int dg = (int)theme->palette[i * 3 + 1] - (int)green;
+        int db = (int)theme->palette[i * 3 + 2] - (int)blue;
+        unsigned distance = (unsigned)(dr * dr + dg * dg + db * db);
+
+        if (distance < best_distance) {
+            best = (unsigned char)i;
+            best_distance = distance;
+        }
+    }
+    return best;
+}
+
+static void build_text_ramp(const PreviewTheme *theme,
+                            unsigned char foreground,
+                            unsigned char background,
+                            unsigned char ramp[4])
+{
+    unsigned level;
+
+    foreground &= 0x0f;
+    background &= 0x0f;
+    ramp[0] = background;
+    ramp[3] = foreground;
+    if (!theme->antialias) {
+        ramp[1] = background;
+        ramp[2] = foreground;
+        return;
+    }
+    for (level = 1; level < 3; ++level) {
+        unsigned red =
+            ((unsigned)theme->palette[background * 3] * (3U - level) +
+             (unsigned)theme->palette[foreground * 3] * level + 1U) / 3U;
+        unsigned green =
+            ((unsigned)theme->palette[background * 3 + 1] *
+                 (3U - level) +
+             (unsigned)theme->palette[foreground * 3 + 1] * level + 1U) /
+            3U;
+        unsigned blue =
+            ((unsigned)theme->palette[background * 3 + 2] *
+                 (3U - level) +
+             (unsigned)theme->palette[foreground * 3 + 2] * level + 1U) /
+            3U;
+
+        ramp[level] = nearest_palette_color(theme, red, green, blue);
+    }
+}
+
 static int draw_bytes(const FontFace *face, int x, int baseline,
-                      unsigned char color, const unsigned char *text,
-                      unsigned length)
+                      unsigned char color, unsigned char background,
+                      const PreviewTheme *theme,
+                      const unsigned char *text, unsigned length)
 {
     unsigned i;
     FontGlyph glyph;
+    unsigned char ramp[4];
+
+    build_text_ramp(theme, color, background, ramp);
 
     for (i = 0; i < length; ++i) {
         if (fontpack_glyph(face, text[i], &glyph)) {
-            vga12_blit_glyph(&glyph, x, baseline, color);
+            vga12_blit_glyph(&glyph, x, baseline, ramp);
             x += glyph.advance;
         }
     }
@@ -130,9 +195,10 @@ static int draw_bytes(const FontFace *face, int x, int baseline,
 }
 
 static int draw_text(const FontFace *face, int x, int baseline,
-                     unsigned char color, const char *text)
+                     unsigned char color, unsigned char background,
+                     const PreviewTheme *theme, const char *text)
 {
-    return draw_bytes(face, x, baseline, color,
+    return draw_bytes(face, x, baseline, color, background, theme,
                       (const unsigned char *)text, strlen(text));
 }
 
@@ -163,10 +229,13 @@ static void draw_chrome(const PreviewFaces *faces, const char *filename,
     name[sizeof(name) - 1] = '\0';
     vga12_fill_rect(0, 0, VGA12_WIDTH, 18, COLOR_DARK_GRAY);
     draw_text(faces->face[PREVIEW_FONT_CODE], 14, 14, COLOR_WHITE,
+              COLOR_DARK_GRAY, theme,
               "MD-DOS PREVIEW");
     draw_text(faces->face[PREVIEW_FONT_CODE], 150, 14, COLOR_LIGHT_CYAN,
+              COLOR_DARK_GRAY, theme,
               name);
     draw_text(faces->face[PREVIEW_FONT_CODE], 420, 14, COLOR_LIGHT_CYAN,
+              COLOR_DARK_GRAY, theme,
               theme->name);
     if (at_end) {
         sprintf(page_label, "PAGE %lu END", page_number);
@@ -174,15 +243,16 @@ static void draw_chrome(const PreviewFaces *faces, const char *filename,
         sprintf(page_label, "PAGE %lu", page_number);
     }
     draw_text(faces->face[PREVIEW_FONT_CODE], 520, 14, COLOR_WHITE,
+              COLOR_DARK_GRAY, theme,
               page_label);
     vga12_hline(24, 434, 592, COLOR_DARK_GRAY);
     if (warning) {
         draw_text(faces->face[PREVIEW_FONT_BODY_REGULAR], 24, 461,
-                  COLOR_LIGHT_RED,
+                  COLOR_LIGHT_RED, COLOR_BLUE, theme,
                   "Preview stopped at an unreadable or overfull page");
     } else {
         draw_text(faces->face[PREVIEW_FONT_BODY_REGULAR], 24, 461,
-                  COLOR_LIGHT_GRAY,
+                  COLOR_LIGHT_GRAY, COLOR_BLUE, theme,
                   "PgUp/PgDn pages   Home first   F5 theme   Esc returns");
     }
 }
@@ -210,6 +280,7 @@ static void render_page(const PreviewFaces *faces, const PreviewPage *page,
                    command->font_role < PREVIEW_FONT_COUNT) {
             draw_bytes(faces->face[command->font_role],
                        command->x, command->y, command->color,
+                       command->background, theme,
                        page->text + command->text_offset,
                        command->text_length);
         }

@@ -38,7 +38,9 @@ This workflow was setup so that agents can write and build the code and a human 
 F5 opens the current document, including unsaved edits, as a read-only
 640x480x16 VGA Preview. It uses proportional Go bitmap faces for headings,
 body emphasis, links, and monospaced code; hides Markdown syntax and link
-destinations; and renders lists, blockquotes, rules, and code blocks. Page with
+destinations; and renders lists, blockquotes, rules, and code blocks. Light and
+Dark use four-level antialiased glyph coverage, while Retro keeps deliberately
+hard classic VGA edges. Page with
 Left/Right or Page Up/Page Down and press Home for the first page. While in
 Preview, F5 rotates through the vivid original “Retro” palette and subdued,
 high-contrast Light and Dark palettes. Esc returns to the unchanged text-mode

@@ -70,6 +70,7 @@ typedef struct PreviewCommand {
     unsigned char type;
     unsigned char font_role;
     unsigned char color;
+    unsigned char background;
 } PreviewCommand;
 
 typedef struct PreviewPage {

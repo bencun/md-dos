@@ -49,19 +49,28 @@ $host_cc -std=c99 -O2 -Wall -Wextra -pedantic $freetype_cflags \
 "$host_build_dir/fontpack" \
     --output "$asset_dir/MDFONT.DAT" \
     --specimen "$host_build_dir/font-specimen.pbm" \
-    --face "BODYR15,15,$font_dir/Go-Regular.ttf" \
-    --face "BODYB15,15,$font_dir/Go-Bold.ttf" \
-    --face "BODYI15,15,$font_dir/Go-Italic.ttf" \
-    --face "BODYX15,15,$font_dir/Go-Bold-Italic.ttf" \
-    --face "CODE14,14,$font_dir/Go-Mono.ttf" \
-    --face "H3B18,18,$font_dir/Go-Bold.ttf" \
-    --face "H3X18,18,$font_dir/Go-Bold-Italic.ttf" \
-    --face "H2B22,22,$font_dir/Go-Bold.ttf" \
-    --face "H2X22,22,$font_dir/Go-Bold-Italic.ttf" \
-    --face "H1B28,28,$font_dir/Go-Bold.ttf" \
-    --face "H1X28,28,$font_dir/Go-Bold-Italic.ttf"
+    --bmp-specimen "$host_build_dir/font-specimen-mono.bmp" \
+    --gray4-specimen "$host_build_dir/font-specimen-gray4.bmp" \
+    --gray256-specimen "$host_build_dir/font-specimen-gray256.bmp" \
+    --raster "auto-light-threshold" \
+    --threshold 128 \
+    --pack-bpp 2 \
+    --face "BODYR16,16,$font_dir/Go-Regular.ttf" \
+    --face "BODYB16,16,$font_dir/Go-Bold.ttf" \
+    --face "BODYI16,16,$font_dir/Go-Italic.ttf" \
+    --face "BODYX16,16,$font_dir/Go-Bold-Italic.ttf" \
+    --face "CODE15,15,$font_dir/Go-Mono.ttf" \
+    --face "H3B19,19,$font_dir/Go-Bold.ttf" \
+    --face "H3X19,19,$font_dir/Go-Bold-Italic.ttf" \
+    --face "H2B24,24,$font_dir/Go-Bold.ttf" \
+    --face "H2X24,24,$font_dir/Go-Bold-Italic.ttf" \
+    --face "H1B30,30,$font_dir/Go-Bold.ttf" \
+    --face "H1X30,30,$font_dir/Go-Bold-Italic.ttf"
 
 echo "Generated font pack:"
 echo "  $asset_dir/MDFONT.DAT"
 echo "Generated typography specimen:"
 echo "  $host_build_dir/font-specimen.pbm"
+echo "  $host_build_dir/font-specimen-mono.bmp"
+echo "  $host_build_dir/font-specimen-gray4.bmp"
+echo "  $host_build_dir/font-specimen-gray256.bmp"

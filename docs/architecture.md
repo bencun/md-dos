@@ -150,13 +150,13 @@ return to the editor. Its fixed layout scratch remains part of the executable:
 
 | Area | Current bound |
 | --- | ---: |
-| Loaded bitmap faces, Preview-only | about 89 KB plus allocator overhead |
+| Loaded bitmap faces, Preview-only | about 169 KB plus allocator overhead |
 | Current-page display list and text, Preview-only | about 12 KB |
 | Recent page checkpoint ring, Preview-only | about 3 KB |
 | Resident layout chunk/style/visible scratch | about 4 KB |
 
-The generated Preview font pack is 89,010 bytes on disk. Its eleven face
-blocks range from about 4.6 KB to 14 KB, and each block is independently below
+The generated Preview font pack is 169,193 bytes on disk. Its eleven face
+blocks range from about 9.3 KB to 29 KB, and each block is independently below
 the 64 KB large-model object limit. The implemented Preview loader seeks to and
 allocates faces separately when Preview starts, then releases them when
 returning to the editor. Normal text-mode editing therefore pays no resident
@@ -244,9 +244,11 @@ or viewport.
 - BIOS selects the mode, but rendering writes directly to planar video memory
   at `A000:0000`.
 - The implemented primitive surface is deliberately small: screen clear,
-  clipped rectangle fill, horizontal rule, and transparent one-bit glyph-mask
+  clipped rectangle fill, horizontal rule, and transparent four-level glyph
   blitting.
-- Glyphs are processed a scanline at a time. There is no per-pixel BIOS output.
+- Glyphs remain packed at two bits per pixel. The blitter processes each
+  scanline into up to three mutually exclusive VGA write masks; there is no
+  per-pixel BIOS output or expanded grayscale bitmap.
 - No 153,600-byte conventional-memory framebuffer is allocated. Direct drawing
   or a small band buffer keeps memory bounded.
 - Preview pages redraw as a whole on navigation. Optimization must
@@ -262,7 +264,8 @@ values, so switching themes recolors the page without changing layout. Before
 loading a palette, the backend maps the 16 attribute-controller palette
 registers to DAC entries 0-15; this avoids BIOS-dependent EGA palette mappings:
 
-- `Retro` exactly reproduces the original standard 16-color VGA palette.
+- `Retro` exactly reproduces the original standard 16-color VGA palette and
+  deliberately thresholds coverage back to hard edges.
 - `Light` uses a warm near-white surface, near-black text, gray chrome and code
   panels, and restrained slate, green, and ochre accents.
 - `Dark` uses a near-black blue-gray surface, off-white text, dark gray panels,
@@ -270,9 +273,13 @@ registers to DAC entries 0-15; this avoids BIOS-dependent EGA palette mappings:
 
 Light and Dark remain deliberately close to monochrome while preserving enough
 semantic distinction for links, code, headings, lists, and error messages.
-All three retain high foreground/background contrast. The selected Preview
-theme persists between Preview sessions for the lifetime of the application;
-it is independent of the Ctrl+T text-editor theme.
+Their four-level ramps interpolate foreground and actual surface colors, then
+select the nearest available theme palette entries. This handles page text,
+inline and block code panels, and chrome without allocating a framebuffer or
+separate glyph copies. All three themes retain high foreground/background
+contrast. The selected Preview theme persists between Preview sessions for the
+lifetime of the application; it is independent of the Ctrl+T text-editor
+theme.
 
 ### Font Assets
 
@@ -282,9 +289,11 @@ Go project. Their BSD-style redistribution terms are retained in
 inputs: proportional regular, bold, italic, and bold-italic plus monospaced
 regular.
 
-`tools/fontpack/fontpack.c` is a host-only FreeType program. It uses exact pixel
-sizes, requests the monochrome TrueType interpreter, and emits row-aligned
-one-bit glyph masks. CP437 bytes are mapped to Unicode before rasterization;
+`tools/fontpack/fontpack.c` is a host-only FreeType program. Production uses
+the light auto-hinter at exact pixel sizes, renders grayscale coverage, and
+quantizes it into row-aligned two-bit glyphs. Host-only bakeoff modes can also
+emit backward-compatible one-bit packs for rasterizer comparisons. CP437 bytes
+are mapped to Unicode before rasterization;
 the IBM display meanings are used for byte positions `01h` through `1Fh` and
 `7Fh`. Every face contains 256 direct byte-indexed glyph records with bitmap
 offset, size, bearings, advance, and stride.
@@ -293,11 +302,11 @@ The committed `assets/MDFONT.DAT` contains:
 
 | Role | Face tags | Size |
 | --- | --- | ---: |
-| Body | `BODYR15`, `BODYB15`, `BODYI15`, `BODYX15` | 15 px |
-| Code | `CODE14` | 14 px |
-| H3 | `H3B18`, `H3X18` | 18 px |
-| H2 | `H2B22`, `H2X22` | 22 px |
-| H1 | `H1B28`, `H1X28` | 28 px |
+| Body | `BODYR16`, `BODYB16`, `BODYI16`, `BODYX16` | 16 px |
+| Code | `CODE15` | 15 px |
+| H3 | `H3B19`, `H3X19` | 19 px |
+| H2 | `H2B24`, `H2X24` | 24 px |
+| H1 | `H1B30`, `H1X30` | 30 px |
 
 The pack has a versioned little-endian header and directory. Each face is a
 separate sub-64-KB block, so the implemented 16-bit loader never needs a huge
@@ -308,6 +317,12 @@ face. The exact format and regeneration procedure are documented in
 not require FreeType. `scripts/sync-to-mount.sh` copies the pack and license to
 both `C:\` and `C:\BUILD`; Preview first resolves the resource beside the
 executable and then tries the working directory.
+
+`tools/fontpack/build-specimens.sh` produces compatible candidate packs and
+native 640x480 comparison images for native/automatic hinting, three coverage
+thresholds, and 15/16/17 px body sizes. The chosen 16 px four-level result is
+now the production DOS format; the numbered one-bit packs remain useful for
+direct A/B testing.
 
 ### Markdown Layout
 

@@ -11,8 +11,8 @@ typedef struct MemorySource {
 } MemorySource;
 
 static const char *face_tags[PREVIEW_FONT_COUNT] = {
-    "BODYR15", "BODYB15", "BODYI15", "BODYX15", "CODE14",
-    "H3B18", "H3X18", "H2B22", "H2X22", "H1B28", "H1X28"
+    "BODYR16", "BODYB16", "BODYI16", "BODYX16", "CODE15",
+    "H3B19", "H3X19", "H2B24", "H2X24", "H1B30", "H1X30"
 };
 
 static void fail(FontPack *pack, const char *message)
@@ -66,6 +66,24 @@ static int has_text_role(const PreviewPage *page, const char *wanted,
         command = &page->commands[i];
         if (command->type == PREVIEW_COMMAND_TEXT &&
             command->font_role == role &&
+            bytes_contain(page->text + command->text_offset,
+                          command->text_length, wanted)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int has_text_background(const PreviewPage *page, const char *wanted,
+                               unsigned char background)
+{
+    unsigned i;
+    const PreviewCommand *command;
+
+    for (i = 0; i < page->command_count; ++i) {
+        command = &page->commands[i];
+        if (command->type == PREVIEW_COMMAND_TEXT &&
+            command->background == background &&
             bytes_contain(page->text + command->text_offset,
                           command->text_length, wanted)) {
             return 1;
@@ -164,6 +182,11 @@ static void test_semantic_page(FontPack *pack, const PreviewFaces *faces)
         !has_command(&page, PREVIEW_COMMAND_RECT) ||
         !has_command(&page, PREVIEW_COMMAND_HLINE)) {
         fail(pack, "block decorations are missing");
+    }
+    if (!has_text_background(&page, "Body", 1) ||
+        !has_text_background(&page, "code", 8) ||
+        !has_text_background(&page, "int main(void);", 8)) {
+        fail(pack, "text surface colors are wrong");
     }
 }
 
